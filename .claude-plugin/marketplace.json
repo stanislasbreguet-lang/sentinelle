@@ -1,0 +1,13 @@
+{
+  "name": "sentinelle",
+  "owner": {
+    "name": "stanislasbreguet-lang"
+  },
+  "plugins": [
+    {
+      "name": "sentinelle",
+      "source": "./claude-plugin",
+      "description": "Set up sentinelle, wire a project's production errors, and triage its alerts."
+    }
+  ]
+}

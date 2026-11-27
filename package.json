@@ -1,0 +1,37 @@
+{
+  "name": "sentinelle",
+  "version": "0.1.0",
+  "description": "Watch your apps in production: vulnerabilities, end-of-life, outdated majors, runtime errors and uptime. Alerts only when something is new.",
+  "type": "module",
+  "bin": {
+    "sentinelle": "bin/sentinelle.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "test:e2e": "node test/e2e.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "collector",
+    "templates",
+    "README.md",
+    "README.fr.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "monitoring",
+    "security",
+    "vulnerabilities",
+    "end-of-life",
+    "error-tracking",
+    "uptime",
+    "npm",
+    "composer",
+    "cloudflare-workers"
+  ],
+  "license": "MIT"
+}

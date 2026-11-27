@@ -1,0 +1,179 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { activeProjects } from './config.js'
+import { expand, stateDir } from './paths.js'
+import { State, fresh } from './state.js'
+import { translator } from './i18n.js'
+import { fetchBranch, show, pushFiles } from './git.js'
+import * as npm from './checks/npm.js'
+import * as composer from './checks/composer.js'
+import * as eol from './checks/eol.js'
+import * as news from './checks/news.js'
+import * as errors from './checks/errors.js'
+import * as github from './alerts/github.js'
+import { desktop, telegram, webhook } from './alerts/channels.js'
+
+const PROJECT_FILES = ['package.json', 'package-lock.json', 'composer.json', 'composer.lock', '.nvmrc', '.node-version', '.stackalarm.yaml']
+const SECTIONS = ['news', 'audit', 'eol', 'major', 'errors', 'misc']
+export const FIX_BRANCH = 'sentinelle/fix-dependencies'
+
+/**
+ * One pass over the configured projects.
+ *   mode: 'all' (daily checks + errors), 'errors' (errors only)
+ *   dryRun: print what would be reported, publish and remember nothing
+ *   injectTest: add a fake item, to test the whole chain
+ */
+export async function runAll(config, { mode = 'all', only, dryRun = false, injectTest = false, out = console, fetchImpl = fetch } = {}) {
+  const state = new State(stateDir(config))
+  const release = dryRun ? () => {} : state.lock()
+  if (!release) {
+    state.log(`run already in progress, skipped (${mode})`)
+    return 0
+  }
+  let failures = 0
+  try {
+    state.log(`start (${mode}${dryRun ? ', dry run' : ''})`)
+    for (const project of activeProjects(config, only)) {
+      try {
+        await runProject({ config, project, state, mode, dryRun, injectTest, out, fetchImpl })
+      } catch (err) {
+        failures++
+        state.log(`${project.name}: ${err.message}`)
+        out.error(`${project.name}: ${err.message}`)
+        if (!dryRun && config.alerts.desktop.enabled) desktop(`sentinelle: ${project.name}`, err.message.slice(0, 200))
+      }
+    }
+    state.log(`end (${mode}, ${failures} failure(s))`)
+  } finally {
+    release()
+  }
+  return failures
+}
+
+export async function runProject({ config, project, state, mode, dryRun, injectTest, out, fetchImpl }) {
+  const t = translator(config.language)
+  const dir = expand(project.path)
+  const branch = project.branch || 'main'
+  const ref = `origin/${branch}`
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-'))
+  try {
+    if (!fetchBranch(dir, branch)) state.log(`${project.name}: fetch failed, using the last fetched ${ref}`)
+    const files = Object.fromEntries(PROJECT_FILES.map((f) => [f, show(dir, ref, f)]))
+    const ctx = {
+      config, project, state, t, tmp, ref, files, fetch: fetchImpl, stateDir: state.dir,
+      warn: (m) => { state.log(`${project.name}: ${m}`); out.error(`${project.name}: ${m}`) },
+    }
+
+    // Each check: { name, items, blocks?, pending?, fix? }. A check that throws is reported
+    // and keeps its previous state, so its items come back on the next successful run.
+    const results = []
+    const attempt = async (name, fn) => {
+      try {
+        results.push({ name, ...(await fn()) })
+      } catch (err) {
+        ctx.warn(`${name}: ${err.message}`)
+      }
+    }
+    if (mode === 'all') {
+      const candidates = []
+      if (config.checks.npm.enabled && npm.applies(ctx)) await attempt('npm', async () => { const r = await npm.check(ctx); candidates.push(...r.eol); return r })
+      if (config.checks.composer.enabled && composer.applies(ctx)) await attempt('composer', async () => { const r = await composer.check(ctx); candidates.push(...r.eol); return r })
+      if (config.checks.eol.enabled) await attempt('eol', () => eol.check(ctx, candidates))
+      if (config.checks.news.enabled) await attempt('news', () => news.check(ctx))
+      if (injectTest) results.push({ name: 'test', items: [{ key: 'test:injection', section: 'misc', text: t('test.item') }] })
+    }
+    if (config.checks.errors.enabled && errors.applies(ctx)) await attempt('errors', () => errors.check(ctx))
+
+    const news_ = results.map((r) => ({ ...r, fresh: fresh(r.items, state.seen(project.name, r.name)) }))
+    const newItems = news_.flatMap((r) => r.fresh)
+    const blocks = news_.flatMap((r) => r.blocks ?? [])
+    const remember = () => {
+      for (const r of news_) {
+        state.remember(project.name, r.name, r.items.map((i) => i.key))
+        for (const p of r.pending ?? []) if (fs.existsSync(p.from)) fs.copyFileSync(p.from, p.to)
+      }
+    }
+
+    if (!newItems.length && !blocks.length) {
+      if (dryRun) out.log(`== ${project.name}: nothing new`)
+      else remember()
+      state.log(`${project.name}: nothing new`)
+      return
+    }
+
+    let body = render(t, newItems, blocks)
+
+    // A new vulnerability with a compatible fix: prepare the fix pull request.
+    const fixable = news_.filter((r) => r.fix && r.fresh.some((i) => i.section === 'audit'))
+    for (const r of fixable) {
+      const line = await fixPullRequest({ ctx, check: r, dir, branch, dryRun })
+      if (line) body += `\n${line}\n`
+    }
+    body += `\n---\n${t('issue.footer', { date: new Date().toLocaleString(config.language === 'fr' ? 'fr-FR' : 'en-GB') })}\n`
+
+    if (dryRun) {
+      out.log(`== ${project.name}: would report to ${project.repo || '(no repo)'}\n${body}`)
+      return
+    }
+
+    const sections = [...new Set([...newItems.map((i) => i.section), ...blocks.map((b) => b.section)])].map((s) => t(`section.${s}`))
+    const summary = t('notify.new', { n: newItems.length + blocks.length, sections: sections.join(', ') })
+    let delivered = false
+    let link = ''
+    const gh = config.alerts.github
+    if (gh.enabled && project.repo) {
+      const r = github.publish({ repo: project.repo, label: gh.label, title: t('issue.title'), body, allowPublic: gh.publicRepos, tmp })
+      if (r.ok) { delivered = true; link = r.url } else ctx.warn(`GitHub: ${r.reason}`)
+    }
+    // Without GitHub, any other channel that succeeds counts as delivered.
+    const githubRequired = gh.enabled && Boolean(project.repo)
+    if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary}${link ? ` (${t('notify.issue')})` : ''}`) && !githubRequired) delivered = true
+    if (config.alerts.telegram.enabled && (await telegram(config.alerts.telegram, `🔔 ${project.name}: ${summary}${link ? `\n${link}` : ''}`, fetchImpl)) && !githubRequired) delivered = true
+    if (config.alerts.webhook.enabled && (await webhook(config.alerts.webhook, { project: project.name, text: `${project.name}: ${summary}${link ? ` ${link}` : ''}`, url: link, items: newItems }, fetchImpl)) && !githubRequired) delivered = true
+
+    if (delivered) {
+      remember()
+      state.log(`${project.name}: reported${link ? `, ${link}` : ''}`)
+    } else {
+      // State is kept: the same items are tried again on the next run.
+      state.log(`${project.name}: not delivered, state kept`)
+      throw new Error('new items found but no alert could be delivered')
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+export function render(t, items, blocks = []) {
+  let md = ''
+  for (const section of SECTIONS) {
+    const own = items.filter((i) => i.section === section)
+    const block = blocks.filter((b) => b.section === section)
+    if (!own.length && !block.length) continue
+    md += `### ${t(`section.${section}`)}\n\n`
+    for (const b of block) md += `${b.markdown.trim()}\n\n`
+    for (const i of own) md += `- ${i.text}\n`
+    if (own.length) md += '\n'
+  }
+  return md
+}
+
+async function fixPullRequest({ ctx, check, dir, branch, dryRun }) {
+  const fix = await check.fix()
+  if (!fix) return ''
+  const { t, project, config, tmp } = ctx
+  if (dryRun) return `${t('fix.line', { url: `(dry run) ${FIX_BRANCH}` })}\n${fix.changed.join('\n')}`
+  if (!project.repo) return ''
+  const gate = github.allowed(project.repo, config.alerts.github.publicRepos)
+  if (!gate.ok) return ''
+  const status = pushFiles({ dir, baseRef: ctx.ref, branch: FIX_BRANCH, files: fix.files, message: `${t('fix.title')}\n\n${fix.solved.join('\n')}\n`, tmp })
+  const url = github.pullRequest({
+    repo: project.repo, base: branch, head: FIX_BRANCH, label: config.alerts.github.label,
+    title: t('fix.title'),
+    body: t('fix.body', { how: fix.how, solved: fix.solved.join('\n'), changed: fix.changed.join('\n') }),
+    tmp,
+  })
+  ctx.state.log(`${project.name}: fix ${status}${url ? `, ${url}` : ''}`)
+  return url ? t('fix.line', { url }) : ''
+}

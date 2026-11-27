@@ -1,0 +1,122 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { atLeast, major, majorBehind, isStable } from '../src/versions.js'
+import { DEFAULTS, merge, refusal, validate } from '../src/config.js'
+import { matchCycle, status } from '../src/checks/eol.js'
+import { State, fresh } from '../src/state.js'
+import { render } from '../src/run.js'
+import { translator } from '../src/i18n.js'
+import { toItems } from '../src/checks/errors.js'
+import { origins } from '../src/commands/collector.js'
+import { isInside } from '../src/paths.js'
+
+test('major: the breaking line, 0.x included', () => {
+  assert.equal(major('1.4.2'), '1')
+  assert.equal(major('v0.45.2'), '0.45')
+  assert.equal(major('nope'), null)
+})
+
+test('majorBehind only for a newer breaking line', () => {
+  assert.ok(majorBehind('3.4.1', '4.0.0'))
+  assert.ok(majorBehind('0.45.2', '0.46.0'))
+  assert.ok(!majorBehind('3.4.1', '3.9.0'))
+  assert.ok(!majorBehind('4.0.0', '3.9.0'))
+})
+
+test('isStable and severity threshold', () => {
+  assert.ok(isStable('v2.4.5'))
+  assert.ok(!isStable('3.0.0-RC1'))
+  assert.ok(atLeast('high', 'moderate'))
+  assert.ok(atLeast('medium', 'moderate'))
+  assert.ok(!atLeast('low', 'moderate'))
+  assert.ok(atLeast(undefined, 'moderate'), 'unknown severity is reported')
+})
+
+test('config merge keeps defaults and validate catches mistakes', () => {
+  const c = merge(structuredClone(DEFAULTS), { language: 'fr', alerts: { github: { label: 'surveillance' } } })
+  assert.equal(c.alerts.github.label, 'surveillance')
+  assert.equal(c.alerts.github.enabled, true)
+  assert.equal(c.checks.npm.minSeverity, 'moderate')
+  assert.deepEqual(validate({ ...c, projects: [{ name: 'a', path: '/x' }, { name: 'a', path: '/y' }] }), ['duplicate project name: a'])
+  assert.equal(validate({ ...c, language: 'de' }).length, 1)
+})
+
+test('refusal: roots and excludes, by folder or by name', () => {
+  const c = { roots: ['/home/me/perso'], exclude: ['/home/me/perso/secret', 'private-project'] }
+  assert.equal(refusal(c, '/home/me/perso/shop', 'shop'), null)
+  assert.match(refusal(c, '/home/me/work/app', 'app'), /only projects under/)
+  assert.match(refusal(c, '/home/me/perso/secret/x', 'x'), /excluded/)
+  assert.match(refusal(c, '/home/me/perso/private-project', 'private-project'), /excluded/)
+  assert.equal(refusal({ roots: [], exclude: [] }, '/anywhere', 'a'), null)
+})
+
+test('isInside', () => {
+  assert.ok(isInside('/a/b/c', '/a/b'))
+  assert.ok(isInside('/a/b', '/a/b'))
+  assert.ok(!isInside('/a/bc', '/a/b'))
+})
+
+test('matchCycle picks the longest matching release name', () => {
+  const releases = [{ name: '5' }, { name: '5.4' }, { name: '6.4' }, { name: '24' }]
+  assert.equal(matchCycle(releases, '5.4.31').name, '5.4')
+  assert.equal(matchCycle(releases, 'v5.3.0').name, '5')
+  assert.equal(matchCycle(releases, '^24.1').name, '24')
+  assert.equal(matchCycle(releases, '7.0.0'), null)
+})
+
+test('status: eol, ending within the warning window, or nothing', () => {
+  const now = Date.parse('2026-11-27')
+  assert.equal(status({ isEol: true }, 180, now), 'eol')
+  assert.equal(status({ isEol: false, eolFrom: '2027-02-28' }, 180, now), 'ending')
+  assert.equal(status({ isEol: false, eolFrom: '2029-04-30' }, 180, now), null)
+  assert.equal(status(null, 180, now), null)
+})
+
+test('state remembers per check, and fresh keeps only unseen items', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-'))
+  const s = new State(dir)
+  assert.equal(s.seen('p', 'npm').size, 0)
+  s.remember('p', 'npm', ['b', 'a'])
+  assert.deepEqual([...s.seen('p', 'npm')], ['a', 'b'])
+  assert.deepEqual(fresh([{ key: 'a' }, { key: 'c' }], s.seen('p', 'npm')), [{ key: 'c' }])
+  const release = s.lock()
+  assert.ok(release)
+  assert.equal(s.lock(), null, 'second lock refused while the first is held')
+  release()
+  fs.rmSync(dir, { recursive: true })
+})
+
+test('render groups items by section in a fixed order', () => {
+  const t = translator('en')
+  const md = render(t, [
+    { section: 'major', text: 'b@2' },
+    { section: 'audit', text: 'a (high)' },
+  ])
+  assert.equal(md, '### Vulnerable dependencies\n\n- a (high)\n\n### New major versions\n\n- b@2\n\n')
+})
+
+test('translator falls back to English and fills variables', () => {
+  assert.equal(translator('fr')('section.eol'), 'Fins de vie')
+  assert.equal(translator('xx')('fix.line', { url: 'u' }), 'Fix pull request: u')
+})
+
+test('errors from the collector become items, with backticks neutralised', () => {
+  const items = toItems([{ fingerprint: 'abc', type: 'server', message: 'x `y`\nz', page: '/api', count: 2, first_seen: 0, release: 'abcdef123', stack: 'Error\n at f (/srv/app.js:1:1)' }], translator('en'), 'en')
+  assert.equal(items[0].key, 'error:abc')
+  assert.match(items[0].text, /^`x  y  z` \(server\) on `\/api`, 2 time\(s\)/)
+  assert.match(items[0].text, /version abcdef1 — `at f \(\/srv\/app\.js:1:1\)`$/)
+})
+
+test('collector origins: enabled projects with errors and a url', () => {
+  assert.deepEqual(
+    origins({ projects: [
+      { name: 'a', url: 'https://a.app/x', errors: true },
+      { name: 'b', url: 'https://b.app', errors: false },
+      { name: 'c', url: 'https://c.app', errors: true, enabled: false },
+    ] }),
+    { 'https://a.app': 'a' },
+  )
+})

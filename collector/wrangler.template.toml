@@ -1,0 +1,25 @@
+# Template: `sentinelle collector deploy` writes wrangler.toml from it, with the D1 id,
+# the allowed origins (projects with "errors": true) and the alert language.
+name = "__NAME__"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "__NAME__"
+database_id = "__D1_ID__"
+
+# 30 reports per minute per IP address (the IP feeds the counter, it is never stored).
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "7301"
+simple = { limit = 30, period = 60 }
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+ORIGINS = '__ORIGINS__'
+LANGUAGE = "__LANGUAGE__"
+MAX_ALERTS_PER_HOUR = "10"

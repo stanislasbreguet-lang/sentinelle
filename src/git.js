@@ -1,0 +1,57 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { run, must } from './exec.js'
+
+// Sentinelle reads the deployed branch (origin/<branch>), never the working copy,
+// and never checks anything out: the developer's folder is left untouched.
+
+export function fetchBranch(dir, branch) {
+  return run('git', ['-C', dir, 'fetch', '-q', 'origin', branch]).code === 0
+}
+
+export function show(dir, ref, file) {
+  const r = run('git', ['-C', dir, 'show', `${ref}:${file}`])
+  return r.code === 0 ? r.stdout : null
+}
+
+export function remoteRepo(dir) {
+  const r = run('git', ['-C', dir, 'remote', 'get-url', 'origin'])
+  if (r.code !== 0) return ''
+  const m = r.stdout.trim().match(/github\.com[:/](.+?)(\.git)?$/)
+  return m ? m[1] : ''
+}
+
+export function defaultBranch(dir) {
+  const r = run('git', ['-C', dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  return r.code === 0 ? r.stdout.trim().replace(/^origin\//, '') : 'main'
+}
+
+/**
+ * Commits `files` ({ path: content }) on top of `baseRef` with a throwaway index,
+ * and force-pushes it to `branch`. Returns 'unchanged' when the remote branch
+ * already holds the same tree, else 'pushed'.
+ */
+export function pushFiles({ dir, baseRef, branch, files, message, tmp }) {
+  const env = { GIT_INDEX_FILE: path.join(tmp, 'sentinelle-index') }
+  must('git', ['-C', dir, 'read-tree', baseRef], { env })
+  for (const [name, content] of Object.entries(files)) {
+    const blobFile = path.join(tmp, 'blob')
+    fs.writeFileSync(blobFile, content)
+    const blob = must('git', ['-C', dir, 'hash-object', '-w', blobFile]).trim()
+    must('git', ['-C', dir, 'update-index', '--add', '--cacheinfo', `100644,${blob},${name}`], { env })
+  }
+  const tree = must('git', ['-C', dir, 'write-tree'], { env }).trim()
+  const remote = run('git', ['-C', dir, 'ls-remote', 'origin', `refs/heads/${branch}`]).stdout.split('\t')[0]
+  if (remote && run('git', ['-C', dir, 'fetch', '-q', 'origin', branch]).code === 0) {
+    const remoteTree = run('git', ['-C', dir, 'rev-parse', `${remote}^{tree}`]).stdout.trim()
+    if (remoteTree === tree) return 'unchanged'
+  }
+  const commit = must('git', ['-C', dir, 'commit-tree', tree, '-p', baseRef], { input: message }).trim()
+  must('git', ['-C', dir, 'push', '-qf', 'origin', `${commit}:refs/heads/${branch}`])
+  return 'pushed'
+}
+
+export function repoVisibility(repo) {
+  const r = run('gh', ['repo', 'view', repo, '--json', 'visibility', '--jq', '.visibility'])
+  return r.code === 0 ? r.stdout.trim() : ''
+}

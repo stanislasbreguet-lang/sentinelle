@@ -1,0 +1,104 @@
+# sentinelle
+
+Know about a problem in your apps before your users do. sentinelle watches your projects in production and **speaks only when something is new**: a vulnerability, a technology reaching end of life, a dependency a major version behind, an error in production, a site that goes down. When all is well, it stays silent.
+
+Free to run: free tiers only (Cloudflare Workers, UptimeRobot, Telegram), no CI minutes required.
+
+[Version française](README.fr.md)
+
+## What it watches
+
+| Check | Source | When |
+|---|---|---|
+| Vulnerable dependencies | `npm audit`, `composer audit` on the lockfile of the deployed branch | daily |
+| Fix pull request | `npm audit fix` / `composer update`, lockfile only, versions within your ranges | daily, when a new vulnerability has a compatible fix |
+| End of life | [endoflife.date](https://endoflife.date), matched automatically to your dependencies (Next.js, React, Laravel, Symfony…) and runtimes (Node from `engines` or `.nvmrc`, PHP from `composer.json`) | daily |
+| New major versions | npm registry, Packagist (direct dependencies) | daily |
+| Security news | [stackalarm](https://github.com/yoanbernabeu/stackalarm), optional, with a `.stackalarm.yaml` in the project | daily |
+| Production errors | the collector (browser and server) | instant Telegram alert, filed every hour |
+| Uptime | UptimeRobot probes, guided setup | every 5 to 15 minutes |
+
+Alerts go to a GitHub issue per repository (new items as comments), a desktop notification, Telegram, or any webhook (Slack, Discord, ntfy). Nothing already reported comes back, unless it disappears and returns.
+
+## Install
+
+Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
+
+```sh
+npm i -g github:stanislasbreguet-lang/sentinelle
+sentinelle init
+sentinelle add ~/code/my-app --url https://my-app.example
+sentinelle run my-app --dry-run     # what would be reported, nothing sent
+sentinelle schedule install         # launchd on macOS, systemd or cron on Linux
+sentinelle doctor
+```
+
+No machine on every day? See [templates/github-actions.yml](templates/github-actions.yml).
+
+## Config
+
+One file per user, the single list of watched projects: `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` to override). Only what you change needs to be there; everything else has a default (see `src/config.js`).
+
+```json
+{
+  "language": "en",
+  "roots": ["~/code/personal"],
+  "exclude": ["~/code/clients", "secret-project"],
+  "alerts": { "github": { "label": "sentinelle" }, "telegram": { "enabled": false } },
+  "checks": { "npm": { "minSeverity": "moderate" }, "eol": { "warnDays": 180 } },
+  "schedule": { "daily": "08:37", "errorsEveryMinutes": 60 },
+  "projects": [
+    { "name": "my-app", "path": "~/code/personal/my-app", "repo": "me/my-app", "branch": "main",
+      "url": "https://my-app.example", "errors": true, "probes": [], "stack": [{ "product": "nodejs", "version": "22" }] }
+  ]
+}
+```
+
+- `roots` and `exclude` decide what may be watched; an excluded project is skipped even if it is in the list.
+- `stack` adds runtimes sentinelle cannot read from the lockfile (product names from endoflife.date).
+- Issues only go to **private** repositories unless `alerts.github.publicRepos` is `true`: a list of unfixed vulnerabilities is better kept private.
+
+**Secrets** are never in the config, only their names. They are read from `SENTINELLE_SECRET_<NAME>` environment variables, else from the macOS Keychain or `secret-tool` (Linux).
+
+**State** (what was already reported) lives in `~/.local/state/sentinelle`. A check that fails keeps its state; an alert that cannot be delivered keeps it too, so nothing is lost: it is tried again on the next run.
+
+## Production errors
+
+The collector is a Cloudflare Worker with a D1 database, on the free plan.
+
+```sh
+sentinelle add ~/code/my-app --url https://my-app.example --errors
+sentinelle telegram            # optional: instant alerts on your phone
+sentinelle collector deploy    # wrangler must be logged in
+```
+
+Then copy two files into the app:
+
+- [`collector/client.js`](collector/client.js) for browser errors: `watchErrors({ url: '<collector>/report', release })` once at startup, in production only (Next.js: `instrumentation-client.ts`).
+- [`collector/server.js`](collector/server.js) for server errors: `reportServerError({ url: '<collector>/report/server', token, project, release }, err, route)` (Next.js: `onRequestError` in `instrumentation.ts`; Cloudflare Worker: through a service binding, since a Worker cannot call another `*.workers.dev` of the same account).
+
+What the collector keeps: message, stack, page path (no query string), version, count. No IP, no cookie, nothing about the person. Occurrences of one bug are grouped across builds. It accepts browser reports only from your projects' origins, rate-limits each IP, caps each project at 500 distinct errors and forgets errors unseen for 90 days. A never-seen error triggers one Telegram message, 10 per hour at most.
+
+## Uptime
+
+`sentinelle uptime [name]` walks you through UptimeRobot (free plan) for the project's `url` and `probes`.
+
+## Claude Code plugin
+
+```
+/plugin marketplace add stanislasbreguet-lang/sentinelle
+/plugin install sentinelle@sentinelle
+```
+
+One skill: set sentinelle up, watch a project, wire its production errors, triage an alert.
+
+## Develop
+
+```sh
+npm test            # unit tests, CLI and collector
+npm run test:e2e    # two throwaway projects with real vulnerabilities, a local origin and a fake gh (network needed)
+```
+
+## License
+
+MIT

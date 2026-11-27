@@ -1,0 +1,65 @@
+# sentinelle on GitHub Actions, for a repository watching itself (free on public repositories;
+# private repositories spend Actions minutes). Use it when no machine of yours is on every day.
+#
+# 1. Copy this file to .github/workflows/sentinelle.yml
+# 2. Commit sentinelle.config.json at the repository root, for example:
+#      {
+#        "language": "en",
+#        "alerts": { "desktop": { "enabled": false }, "github": { "publicRepos": true } },
+#        "projects": [{ "name": "my-app", "path": ".", "repo": "OWNER/REPO", "branch": "main", "url": "https://my-app.example" }]
+#      }
+#    "publicRepos": true lets sentinelle open issues on a public repository: vulnerabilities
+#    then become visible before they are fixed. Leave it out on anything sensitive.
+# 3. Optional secrets (Settings > Secrets and variables > Actions), named after the config's secret names:
+#      SENTINELLE_SECRET_SENTINELLE_COLLECTOR_READ    collector read token, for production errors
+#      SENTINELLE_SECRET_SENTINELLE_TELEGRAM_TOKEN    Telegram bot token
+#      SENTINELLE_SECRET_SENTINELLE_TELEGRAM_CHAT     Telegram chat id
+
+name: sentinelle
+
+on:
+  schedule:
+    - cron: '37 6 * * *' # every day at 06:37 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the fix branch
+  issues: write
+  pull-requests: write
+
+concurrency: sentinelle
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Restore what was already reported
+        uses: actions/cache/restore@v4
+        with:
+          path: .sentinelle-state
+          key: sentinelle-state-${{ github.run_id }}
+          restore-keys: sentinelle-state-
+      - name: Run sentinelle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SENTINELLE_CONFIG: sentinelle.config.json
+          SENTINELLE_STATE: .sentinelle-state
+          SENTINELLE_SECRET_SENTINELLE_COLLECTOR_READ: ${{ secrets.SENTINELLE_SECRET_SENTINELLE_COLLECTOR_READ }}
+          SENTINELLE_SECRET_SENTINELLE_TELEGRAM_TOKEN: ${{ secrets.SENTINELLE_SECRET_SENTINELLE_TELEGRAM_TOKEN }}
+          SENTINELLE_SECRET_SENTINELLE_TELEGRAM_CHAT: ${{ secrets.SENTINELLE_SECRET_SENTINELLE_TELEGRAM_CHAT }}
+        run: |
+          git config user.name "sentinelle"
+          git config user.email "sentinelle@users.noreply.github.com"
+          npx -y github:stanislasbreguet-lang/sentinelle run
+      - name: Keep what was reported
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .sentinelle-state
+          key: sentinelle-state-${{ github.run_id }}

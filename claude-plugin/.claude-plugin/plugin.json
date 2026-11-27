@@ -1,0 +1,7 @@
+{
+  "name": "sentinelle",
+  "version": "0.1.0",
+  "description": "Set up sentinelle (vulnerabilities, end of life, outdated majors, production errors, uptime), wire a project into it, and triage its alerts.",
+  "license": "MIT",
+  "repository": "https://github.com/stanislasbreguet-lang/sentinelle"
+}
