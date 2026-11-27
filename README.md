@@ -18,14 +18,14 @@ Free to run: free tiers only (Cloudflare Workers, UptimeRobot, Telegram), no CI 
 | Production errors | the collector (browser and server) | instant Telegram alert, filed every hour |
 | Uptime | UptimeRobot probes, guided setup | every 5 to 15 minutes |
 
-Alerts go to a GitHub issue per repository (new items as comments), a desktop notification, Telegram, or any webhook (Slack, Discord, ntfy). Nothing already reported comes back, unless it disappears and returns.
+Alerts go to a GitHub issue per repository (new items as comments), a desktop notification, Telegram, or any webhook (Slack, Discord, ntfy). Nothing already reported comes back, unless it disappears and returns. The full report of the last alert is always written to `~/.local/state/sentinelle/projects/<name>/last-report.md`, even when a channel only carries a summary.
 
 ## Install
 
 Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.1
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.2
 sentinelle init
 sentinelle add ~/code/my-app --url https://my-app.example
 sentinelle run my-app --dry-run     # what would be reported, nothing sent
@@ -56,8 +56,10 @@ One file per user, the single list of watched projects: `~/.config/sentinelle/co
 ```
 
 - `roots` and `exclude` decide what may be watched; an excluded project is skipped even if it is in the list.
+- `branch` is the deployed branch, read from the remote. `add` guesses it; fix it with `sentinelle add <dir> --branch <name>`. A branch without `package.json` or `composer.json` gets a warning on every run.
 - `stack` adds runtimes sentinelle cannot read from the lockfile (product names from endoflife.date).
 - Issues only go to **private** repositories unless `alerts.github.publicRepos` is `true`: a list of unfixed vulnerabilities is better kept private.
+- Webhook: `"alerts": { "webhook": { "enabled": true, "url": "https://…" } }` posts `{ project, text, content, url, items }` as JSON (`content` is what Discord reads, `text` what Slack and ntfy read).
 
 **Secrets** are never in the config, only their names. They are read from `SENTINELLE_SECRET_<NAME>` environment variables, else from the macOS Keychain or `secret-tool` (Linux).
 
@@ -76,7 +78,7 @@ sentinelle collector deploy    # wrangler must be logged in
 Then copy two files into the app:
 
 - [`collector/client.js`](collector/client.js) for browser errors: `watchErrors({ url: '<collector>/report', release })` once at startup, in production only (Next.js: `instrumentation-client.ts`).
-- [`collector/server.js`](collector/server.js) for server errors: `reportServerError({ url: '<collector>/report/server', token, project, release }, err, route)` (Next.js: `onRequestError` in `instrumentation.ts`; Cloudflare Worker: through a service binding, since a Worker cannot call another `*.workers.dev` of the same account).
+- [`collector/server.js`](collector/server.js) for server errors: `reportServerError({ url: '<collector>/report/server', token, project, release }, err, route)` (Next.js: `onRequestError` in `instrumentation.ts`; Cloudflare Worker: through a service binding, since a Worker cannot call another `*.workers.dev` of the same account). `token` is the write token `collector deploy` created in your keychain: read it with `security find-generic-password -s sentinelle-collector-write -w` (macOS) or `secret-tool lookup sentinelle sentinelle-collector-write` (Linux), and store it as a server-only environment variable of the app.
 
 What the collector keeps: message, stack, page path (no query string), version, count. No IP, no cookie, nothing about the person. Occurrences of one bug are grouped across builds. It accepts browser reports only from your projects' origins, rate-limits each IP, caps each project at 500 distinct errors and forgets errors unseen for 90 days. A never-seen error triggers one Telegram message: at most 10 per hour for browser errors and 30 for server errors.
 

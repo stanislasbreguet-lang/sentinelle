@@ -23,7 +23,14 @@ export function remoteRepo(dir) {
 
 export function defaultBranch(dir) {
   const r = run('git', ['-C', dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
-  return r.code === 0 ? r.stdout.trim().replace(/^origin\//, '') : 'main'
+  if (r.code === 0) return r.stdout.trim().replace(/^origin\//, '')
+  // origin/HEAD is often unset (repo created with git init, then pushed): take the first
+  // remote branch that exists, else the branch checked out.
+  for (const b of ['main', 'master']) {
+    if (run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}`]).code === 0) return b
+  }
+  const cur = run('git', ['-C', dir, 'branch', '--show-current'])
+  return (cur.code === 0 && cur.stdout.trim()) || 'main'
 }
 
 /**

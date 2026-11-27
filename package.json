@@ -1,6 +1,6 @@
 {
   "name": "sentinelle",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Watch your apps in production: vulnerabilities, end-of-life, outdated majors, runtime errors and uptime. Alerts only when something is new.",
   "type": "module",
   "bin": {

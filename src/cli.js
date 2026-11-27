@@ -45,6 +45,9 @@ export async function main(argv) {
   const needConfig = () => {
     if (config._missing) throw new Error(`No config yet: run \`sentinelle init\` (${config._file}).`)
   }
+  const known = (name) => {
+    if (name && !config.projects.some((p) => p.name === name)) throw new Error(`No project named ${name}. See \`sentinelle list\`.`)
+  }
 
   switch (command) {
     case 'init': {
@@ -58,7 +61,6 @@ export async function main(argv) {
       if (!args[0]) throw new Error('Usage: sentinelle add <dir> [--url URL] [--errors]')
       const { project, created } = add(config, args[0], { url: o.url, name: o.name, branch: o.branch, errors: o.errors })
       console.log(`${created ? 'Added' : 'Enabled again'}: ${project.name} (${project.repo || 'no GitHub remote'}, branch ${project.branch})`)
-      if (Object.keys(project.hosting ?? {}).length) console.log(`Hosting detected: ${JSON.stringify(project.hosting)}`)
       if (project.errors) console.log('Errors: run `sentinelle collector deploy`, then wire collector/client.js and collector/server.js into the app (README).')
       if (project.url) console.log(`Uptime: sentinelle uptime ${project.name}`)
       console.log(`Check: sentinelle run ${project.name} --dry-run`)
@@ -66,6 +68,7 @@ export async function main(argv) {
     }
     case 'remove':
       needConfig()
+      if (!args[0]) throw new Error('Usage: sentinelle remove <name>')
       console.log(`${remove(config, args[0]).name} paused.`)
       return
     case 'list':
@@ -74,7 +77,7 @@ export async function main(argv) {
       return
     case 'run': {
       needConfig()
-      if (args[0] && !config.projects.some((p) => p.name === args[0])) throw new Error(`No project named ${args[0]}. See \`sentinelle list\`.`)
+      known(args[0])
       const failures = await runAll(config, { mode: o.errors ? 'errors' : 'all', only: args[0], dryRun: o['dry-run'], injectTest: o['inject-test'], baseline: o.baseline })
       process.exitCode = failures ? 1 : 0
       return
@@ -99,6 +102,7 @@ export async function main(argv) {
       return telegramSetup(config)
     case 'uptime':
       needConfig()
+      known(args[0])
       return uptimeSetup(config, activeProjects(config, args[0]))
     case 'doctor':
       return doctor(config)

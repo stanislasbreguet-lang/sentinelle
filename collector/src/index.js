@@ -38,8 +38,19 @@ const bearer = (req) => (req.headers.get('authorization') ?? '').replace(/^Beare
 
 async function readBody(req) {
   if (Number(req.headers.get('content-length') ?? 0) > LIMITS.body) return { status: 413 }
-  const body = await req.text()
-  if (body.length > LIMITS.body) return { status: 413 }
+  // Read in chunks and stop past the limit: a body without content-length is never read in full.
+  let body = ''
+  if (req.body) {
+    const reader = req.body.getReader()
+    const decoder = new TextDecoder()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      body += decoder.decode(value, { stream: true })
+      if (body.length > LIMITS.body) { await reader.cancel(); return { status: 413 } }
+    }
+    body += decoder.decode()
+  }
   try {
     return { raw: JSON.parse(body) }
   } catch {

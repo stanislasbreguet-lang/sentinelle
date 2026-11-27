@@ -7,7 +7,7 @@ import { atLeast, isStable, majorBehind, pinnedVersion, pool } from '../versions
 // a major version behind (Packagist), and end-of-life candidates (PHP, Laravel, Symfony…).
 // Nothing is installed and no script or plugin runs.
 
-export const files = ['composer.json', 'composer.lock']
+const files = ['composer.json', 'composer.lock']
 
 export function applies(ctx) {
   return Boolean(ctx.files['composer.json'] && ctx.files['composer.lock'])
@@ -33,7 +33,7 @@ export function audit(dir, minSeverity) {
   return out
 }
 
-export function directRequirements(composerJson, lock) {
+function directRequirements(composerJson, lock) {
   const versions = new Map(lockPackages(lock).map((p) => [p.name.toLowerCase(), p.version]))
   return Object.keys({ ...(composerJson.require ?? {}), ...(composerJson['require-dev'] ?? {}) })
     .filter((n) => n.includes('/'))

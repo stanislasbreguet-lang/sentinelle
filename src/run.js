@@ -66,6 +66,10 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
       config, project, state, t, tmp, ref, files, fetch: fetchImpl, stateDir: state.dir,
       warn: (m) => { state.log(`${project.name}: ${m}`); out.error(`${project.name}: ${m}`) },
     }
+    // Nothing to read on the ref usually means a wrong branch: say it instead of a silent "nothing new".
+    if (mode === 'all' && !files['package.json'] && !files['composer.json']) {
+      ctx.warn(`no package.json or composer.json on ${ref}; if that is the wrong branch: sentinelle add ${project.path} --branch <name>`)
+    }
 
     // Each check: { name, items, blocks?, pending?, fix? }. A check that throws is reported
     // and keeps its previous state, so its items come back on the next successful run.
@@ -135,6 +139,12 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
       return
     }
 
+    // The full report always lands on disk: a channel that only carries a summary
+    // (desktop, or GitHub refused for a public repo) still leaves the details somewhere.
+    const reportFile = path.join(state.dir, 'projects', project.name, 'last-report.md')
+    fs.mkdirSync(path.dirname(reportFile), { recursive: true })
+    fs.writeFileSync(reportFile, body)
+
     const sections = [...new Set([...newItems.map((i) => i.section), ...blocks.map((b) => b.section)])].map((s) => t(`section.${s}`))
     const summary = t('notify.new', { n: newItems.length + blocks.length, sections: sections.join(', ') })
     // Delivered as soon as one channel succeeds: the items are then remembered, so no channel
@@ -146,7 +156,7 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
       const r = github.publish({ repo: project.repo, label: gh.label, title: t('issue.title'), body, allowPublic: gh.publicRepos, tmp })
       if (r.ok) { sent.push('github'); link = r.url } else ctx.warn(`GitHub: ${r.reason}`)
     }
-    if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary}${link ? ` (${t('notify.issue')})` : ''}`)) sent.push('desktop')
+    if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary} (${link ? t('notify.issue') : t('notify.report', { file: reportFile })})`)) sent.push('desktop')
     if (config.alerts.telegram.enabled && (await telegram(config.alerts.telegram, `🔔 ${project.name}: ${summary}${link ? `\n${link}` : ''}`, fetchImpl))) sent.push('telegram')
     if (config.alerts.webhook.enabled && (await webhook(config.alerts.webhook, { project: project.name, text: `${project.name}: ${summary}${link ? ` ${link}` : ''}`, url: link, items: newItems }, fetchImpl))) sent.push('webhook')
     const delivered = sent.length > 0

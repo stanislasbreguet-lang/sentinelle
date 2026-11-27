@@ -4,7 +4,7 @@
 // perProject: distinct errors kept; browserShare of them at most may come from browsers, so
 // spoofed browser reports cannot crowd out server errors (which need the write token).
 export const LIMITS = { body: 8192, message: 300, stack: 2000, page: 200, release: 40, perProject: 500, browserShare: 400 }
-export const TYPES = ['error', 'rejection', 'server']
+const TYPES = ['error', 'rejection', 'server']
 
 // Errors that do not come from the app: browser extensions, opaque third-party scripts, known noise.
 const NOISE = [/^Script error\.?$/i, /ResizeObserver loop/i, /(chrome|moz|safari(-web)?)-extension:/i]
@@ -69,7 +69,12 @@ const WORDS = {
 export const words = (language) => WORDS[language] ?? WORDS.en
 
 // Links are cut out of visitor text: the owner's own bot must not carry someone else's link.
-export const withoutLinks = (s) => s.replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[link]').replace(/\b[\w-]+\.(?:com|net|org|io|ru|xyz|top|info|biz|link|click|app|dev|me|co)\b\S*/gi, '[link]')
+// Telegram also turns @username into a link, even in plain text.
+export const withoutLinks = (s) => s
+  .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[link]')
+  .replace(/\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/\S*/gi, '[link]')
+  .replace(/\b[\w-]+\.(?:com|net|org|io|ru|xyz|top|info|biz|link|click|app|dev|me|co|fr|de|uk|eu|us|cn|in|ly|gg|sh|to|cc|tv|ws|su|tk|ml|ga|cf|gq|site|online|shop|store|live)\b\S*/gi, '[link]')
+  .replace(/@\w{5,}/g, '@[user]')
 
 // Telegram alert: plain text (no formatting is interpreted), since the message comes from a visitor.
 export function alertText(project, e, language = 'en') {

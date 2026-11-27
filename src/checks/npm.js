@@ -6,7 +6,7 @@ import { atLeast, majorBehind, pinnedVersion, pool } from '../versions.js'
 // npm: vulnerable production dependencies (npm audit, lockfile only), direct dependencies
 // a major version behind, and end-of-life candidates. Nothing is installed, no script runs.
 
-export const files = ['package.json', 'package-lock.json']
+const files = ['package.json', 'package-lock.json']
 
 export function applies(ctx) {
   return Boolean(ctx.files['package.json'] && ctx.files['package-lock.json'])
@@ -28,13 +28,13 @@ export function audit(dir, minSeverity) {
     if (!atLeast(v.severity, minSeverity)) continue
     for (const via of v.via ?? []) {
       if (typeof via !== 'object') continue
-      out.push({ pkg, severity: v.severity, title: via.title, url: via.url, fixable: Boolean(v.fixAvailable) })
+      out.push({ pkg, severity: v.severity, title: via.title, url: via.url, fixable: v.fixAvailable === true || Boolean(v.fixAvailable && !v.fixAvailable.isSemVerMajor) })
     }
   }
   return out
 }
 
-export function directDependencies(pkgJson, lock) {
+function directDependencies(pkgJson, lock) {
   const names = Object.keys({ ...(pkgJson.dependencies ?? {}), ...(pkgJson.devDependencies ?? {}) })
   return names
     .map((name) => ({ name, version: lock.packages?.[`node_modules/${name}`]?.version }))

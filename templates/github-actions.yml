@@ -16,6 +16,7 @@
 #      SENTINELLE_SECRET_SENTINELLE_COLLECTOR_READ    collector read token, for production errors
 #      SENTINELLE_SECRET_SENTINELLE_TELEGRAM_TOKEN    Telegram bot token
 #      SENTINELLE_SECRET_SENTINELLE_TELEGRAM_CHAT     Telegram chat id
+#    Telegram also needs "alerts": { "telegram": { "enabled": true } } in sentinelle.config.json.
 
 name: sentinelle
 
@@ -58,7 +59,7 @@ jobs:
         run: |
           git config user.name "sentinelle"
           git config user.email "sentinelle@users.noreply.github.com"
-          npx -y github:stanislasbreguet-lang/sentinelle#v0.1.1 run
+          npx -y github:stanislasbreguet-lang/sentinelle#v0.1.2 run
       - name: Keep what was reported
         if: always()
         uses: actions/cache/save@v4

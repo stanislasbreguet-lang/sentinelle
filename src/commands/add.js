@@ -4,27 +4,11 @@ import { refusal, save } from '../config.js'
 import { contract, expand } from '../paths.js'
 import { defaultBranch, remoteRepo } from '../git.js'
 
-/** Hosting detected in the project: Vercel project, Cloudflare Worker. */
-export function detectHosting(dir) {
-  const hosting = {}
-  try {
-    hosting.vercel = JSON.parse(fs.readFileSync(path.join(dir, '.vercel', 'project.json'), 'utf8')).projectName
-  } catch { /* not linked to Vercel */ }
-  for (const f of ['wrangler.toml', 'wrangler.jsonc', 'wrangler.json']) {
-    const file = path.join(dir, f)
-    if (!fs.existsSync(file)) continue
-    const txt = fs.readFileSync(file, 'utf8')
-    const m = f.endsWith('toml') ? txt.match(/^name\s*=\s*"([^"]+)"/m) : txt.match(/"name"\s*:\s*"([^"]+)"/)
-    if (m) hosting.cloudflareWorker = m[1]
-    break
-  }
-  return Object.fromEntries(Object.entries(hosting).filter(([, v]) => v))
-}
-
 export function add(config, dirArg, { url, name, branch, errors = false } = {}) {
   const dir = path.resolve(expand(dirArg))
   if (!fs.existsSync(path.join(dir, '.git'))) throw new Error(`${dir} is not a git repository`)
   const projectName = name || path.basename(dir)
+  if (!/^[\w.-]+$/.test(projectName)) throw new Error(`"${projectName}" cannot be a project name (letters, digits, . _ -): pass --name <name>`)
   const why = refusal(config, dir, projectName)
   if (why) throw new Error(`Not added: ${why}.`)
   if (url && !/^https?:\/\//.test(url)) throw new Error('--url must start with http(s)://')
@@ -34,6 +18,7 @@ export function add(config, dirArg, { url, name, branch, errors = false } = {}) 
     existing.enabled = true
     if (url) existing.url = url
     if (errors) existing.errors = true
+    if (branch) existing.branch = branch
     save(config)
     return { project: existing, created: false }
   }
@@ -45,7 +30,6 @@ export function add(config, dirArg, { url, name, branch, errors = false } = {}) 
     url: url || '',
     enabled: true,
     errors: Boolean(errors),
-    hosting: detectHosting(dir),
     probes: [],
     stack: [],
   }

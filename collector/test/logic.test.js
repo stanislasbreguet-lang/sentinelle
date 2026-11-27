@@ -61,6 +61,8 @@ test('alertText is plain, short text in the chosen language', () => {
 test('alert text carries no link from the visitor', () => {
   assert.equal(withoutLinks('go to https://evil.example/x or www.evil.io now, or evil-site.com/login'), 'go to [link] or [link] now, or [link]')
   assert.equal(withoutLinks('Cannot read index.js line 3'), 'Cannot read index.js line 3')
+  assert.equal(withoutLinks('see evil.fr, bit.ly/x, shady.anything/path or ask @scammer_bot'), 'see [link] [link] [link] or ask @[user]')
+  assert.equal(withoutLinks("Cannot read properties of undefined (reading 'e.map')"), "Cannot read properties of undefined (reading 'e.map')")
   const e = cleanReport({ message: 'Visit http://phish.example now' })
   assert.match(alertText('shop', e), /Visit \[link\] now/)
 })

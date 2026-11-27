@@ -12,7 +12,7 @@ const API = 'https://endoflife.date/api/v1'
 const DAY = 864e5
 
 /** purl -> product name, from the full product list, cached for a day. */
-export async function purlIndex(cacheDir, fetchImpl) {
+async function purlIndex(cacheDir, fetchImpl) {
   const file = path.join(cacheDir, 'eol-products.json')
   let data
   if (fs.existsSync(file) && Date.now() - fs.statSync(file).mtimeMs < DAY) {

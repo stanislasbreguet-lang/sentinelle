@@ -172,3 +172,24 @@ test('fix branches: one per ecosystem', async () => {
   const { fixBranch } = await import('../src/run.js')
   assert.notEqual(fixBranch('npm'), fixBranch('composer'))
 })
+
+test('add: guesses the remote branch, takes --branch on an existing project, suggests --name', async () => {
+  const { add } = await import('../src/commands/add.js')
+  const { execFileSync } = await import('node:child_process')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-'))
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' })
+  // A bare remote with only "master" and no origin/HEAD, as after git init + push.
+  const remote = path.join(root, 'remote.git')
+  execFileSync('git', ['init', '-q', '--bare', remote])
+  const dir = path.join(root, 'app')
+  execFileSync('git', ['init', '-q', '-b', 'master', dir])
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x')
+  git(dir, 'remote', 'add', 'origin', remote)
+  git(dir, 'push', '-q', 'origin', 'master')
+  const config = { ...structuredClone(DEFAULTS), _file: path.join(root, 'config.json') }
+  assert.equal(add(config, dir).project.branch, 'master')
+  assert.equal(add(config, dir, { branch: 'prod' }).project.branch, 'prod')
+  const spaced = path.join(root, 'My App')
+  execFileSync('git', ['init', '-q', spaced])
+  assert.throws(() => add(config, spaced), /--name/)
+})

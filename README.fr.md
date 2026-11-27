@@ -4,6 +4,8 @@ Savoir qu'une app a un problème avant ses utilisateurs. sentinelle surveille vo
 
 Gratuit à faire tourner : uniquement des offres gratuites (Cloudflare Workers, UptimeRobot, Telegram), sans minutes de CI.
 
+[English version](README.md)
+
 ## Ce qu'elle surveille
 
 | Contrôle | Source | Quand |
@@ -16,14 +18,14 @@ Gratuit à faire tourner : uniquement des offres gratuites (Cloudflare Workers, 
 | Erreurs en production | le collecteur (navigateur et serveur) | alerte Telegram immédiate, consignée chaque heure |
 | Disponibilité | sondes UptimeRobot, réglage guidé | toutes les 5 à 15 minutes |
 
-Les alertes vont dans une issue GitHub par repo (les nouveautés en commentaire), en notification du bureau, sur Telegram ou vers n'importe quel webhook (Slack, Discord, ntfy). Rien de déjà signalé ne revient, sauf s'il disparaît puis réapparaît.
+Les alertes vont dans une issue GitHub par repo (les nouveautés en commentaire), en notification du bureau, sur Telegram ou vers n'importe quel webhook (Slack, Discord, ntfy). Rien de déjà signalé ne revient, sauf s'il disparaît puis réapparaît. Le rapport complet de la dernière alerte est toujours écrit dans `~/.local/state/sentinelle/projects/<nom>/last-report.md`, même quand un canal n'en porte que le résumé.
 
 ## Installer
 
 Node 20 ou plus, `git`, et [`gh`](https://cli.github.com) connecté pour les issues et les PR.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.1
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.2
 sentinelle init --language fr
 sentinelle add ~/code/mon-app --url https://mon-app.example
 sentinelle run mon-app --dry-run    # ce qui serait signalé, rien n'est envoyé
@@ -36,17 +38,37 @@ Pas de machine allumée tous les jours ? Voir [templates/github-actions.yml](tem
 
 ## Configuration
 
-Un fichier par utilisateur, la seule liste des projets surveillés : `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` pour en changer). On n'y met que ce qu'on change ; le reste a une valeur par défaut (voir `src/config.js` et l'exemple du [README anglais](README.md#config)).
+Un fichier par utilisateur, la seule liste des projets surveillés : `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` pour en changer). On n'y met que ce qu'on change ; le reste a une valeur par défaut (voir `src/config.js`).
+
+```json
+{
+  "language": "fr",
+  "roots": ["~/code/perso"],
+  "exclude": ["~/code/clients", "projet-secret"],
+  "alerts": { "github": { "label": "sentinelle" }, "telegram": { "enabled": false } },
+  "checks": { "npm": { "minSeverity": "moderate" }, "eol": { "warnDays": 180 } },
+  "schedule": { "daily": "08:37", "errorsEveryMinutes": 60 },
+  "projects": [
+    { "name": "mon-app", "path": "~/code/perso/mon-app", "repo": "moi/mon-app", "branch": "main",
+      "url": "https://mon-app.example", "errors": true, "probes": [], "stack": [{ "product": "nodejs", "version": "22" }] }
+  ]
+}
+```
 
 - `roots` et `exclude` décident de ce qui peut être surveillé ; un projet exclu est ignoré même s'il est dans la liste.
 - `language: "fr"` met les alertes en français.
+- `branch` est la branche déployée, lue sur le remote. `add` la devine ; pour la corriger : `sentinelle add <dossier> --branch <nom>`. Une branche sans `package.json` ni `composer.json` déclenche un avertissement à chaque passe.
+- `stack` ajoute les runtimes que sentinelle ne peut pas lire dans le lockfile (noms de produits d'endoflife.date).
 - Les issues ne vont que dans des repos **privés**, sauf `alerts.github.publicRepos: true` : une liste de failles non corrigées se garde privée.
+- Webhook : `"alerts": { "webhook": { "enabled": true, "url": "https://…" } }` envoie `{ project, text, content, url, items }` en JSON (`content` pour Discord, `text` pour Slack et ntfy).
 
 **Secrets** : jamais dans la configuration, seulement leur nom. Ils sont lus dans les variables `SENTINELLE_SECRET_<NOM>`, sinon dans le Trousseau macOS ou `secret-tool` (Linux).
 
-**État** (ce qui a déjà été signalé) : `~/.local/state/sentinelle`. Un contrôle qui échoue garde son état, une alerte qui ne part pas aussi : tout est retenté à la passe suivante.
+**État** (ce qui a déjà été signalé) : `~/.local/state/sentinelle`. Un contrôle qui échoue garde son état, une alerte qui ne part pas aussi : rien n'est perdu, tout est retenté à la passe suivante.
 
 ## Erreurs en production
+
+Le collecteur est un Worker Cloudflare avec une base D1, sur l'offre gratuite.
 
 ```sh
 sentinelle add ~/code/mon-app --url https://mon-app.example --errors
@@ -54,15 +76,31 @@ sentinelle telegram            # facultatif : alertes immédiates sur le télép
 sentinelle collector deploy    # wrangler doit être connecté
 ```
 
-Puis copier deux fichiers dans l'app : [`collector/client.js`](collector/client.js) (erreurs du navigateur) et [`collector/server.js`](collector/server.js) (erreurs serveur). Le [README anglais](README.md#production-errors) détaille le branchement Next.js et Cloudflare Worker.
+Puis copier deux fichiers dans l'app :
 
-Le collecteur garde le message, la pile, le chemin de la page (sans paramètres), la version et le nombre d'occurrences. Ni IP, ni cookie, rien de la personne.
+- [`collector/client.js`](collector/client.js) pour les erreurs du navigateur : `watchErrors({ url: '<collecteur>/report', release })` une fois au démarrage, en production seulement (Next.js : `instrumentation-client.ts`).
+- [`collector/server.js`](collector/server.js) pour les erreurs serveur : `reportServerError({ url: '<collecteur>/report/server', token, project, release }, err, route)` (Next.js : `onRequestError` dans `instrumentation.ts` ; Worker Cloudflare : par un service binding, car un Worker ne peut pas appeler un autre `*.workers.dev` du même compte). `token` est le jeton d'écriture que `collector deploy` a rangé dans le trousseau : `security find-generic-password -s sentinelle-collector-write -w` (macOS) ou `secret-tool lookup sentinelle sentinelle-collector-write` (Linux), à mettre dans une variable d'environnement côté serveur seulement.
+
+Ce que garde le collecteur : message, pile, chemin de la page (sans paramètres), version, nombre d'occurrences. Ni IP, ni cookie, rien de la personne. Les occurrences d'un même bug sont regroupées d'un build à l'autre. Il n'accepte les rapports du navigateur que depuis les origines de vos projets, limite le débit par IP, plafonne chaque projet à 500 erreurs distinctes et oublie celles qui n'ont pas été revues depuis 90 jours. Une erreur jamais vue envoie un message Telegram : au plus 10 par heure pour le navigateur et 30 pour le serveur.
+
+## Disponibilité
+
+`sentinelle uptime [nom]` guide le réglage d'UptimeRobot (offre gratuite) pour l'`url` et les `probes` du projet.
 
 ## Plugin Claude Code
 
 ```
 /plugin marketplace add stanislasbreguet-lang/sentinelle
 /plugin install sentinelle@sentinelle
+```
+
+Un skill : installer sentinelle, surveiller un projet, brancher ses erreurs de production, trier une alerte.
+
+## Développer
+
+```sh
+npm test            # tests unitaires, CLI et collecteur
+npm run test:e2e    # deux projets jetables avec de vraies failles, un remote local et un faux gh (réseau nécessaire)
 ```
 
 ## Licence

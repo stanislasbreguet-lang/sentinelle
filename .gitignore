@@ -1,6 +1,3 @@
 node_modules/
 .sentinelle-state/
-collector/wrangler.toml
-collector/.wrangler/
-collector/.dev.vars
 .DS_Store

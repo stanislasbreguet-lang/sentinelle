@@ -20,7 +20,7 @@ function ask(question, { hidden = false } = {}) {
   })
 }
 
-export function openUrl(url) {
+function openUrl(url) {
   const cmd = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]
   if (run(...cmd).code !== 0) console.log(`  Open: ${url}`)
 }
