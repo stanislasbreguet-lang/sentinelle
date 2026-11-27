@@ -14,7 +14,7 @@ Pick the branch that matches the request.
 1. `sentinelle doctor`. Install what it marks ✗ and that the user wants; `composer` and `stackalarm` are optional.
 2. No config: `sentinelle init --language en|fr`, in the user's language.
 3. Ask which folders projects may come from and which to never watch; write them in the config's `roots` and `exclude`.
-4. `sentinelle schedule install`. It refuses an npx install: install globally first (`npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.0`).
+4. `sentinelle schedule install`. It refuses an npx install: install globally first (`npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.1`).
 
 Done when `sentinelle doctor` shows the config and both scheduled jobs.
 
@@ -41,7 +41,7 @@ Done when that check passes.
 
 An alert lists only what is new. For each item, give a verdict the user can act on:
 
-- **Vulnerable dependency**: is the vulnerable code reachable in production (runtime vs dev, server vs client, the affected API used)? A `sentinelle/fix-dependencies` pull request may already hold the fix: review its preview, run the tests, merge. No compatible fix: name the override or major upgrade needed.
+- **Vulnerable dependency**: is the vulnerable code reachable in production (runtime vs dev, server vs client, the affected API used)? A `sentinelle/fix-npm` or `sentinelle/fix-composer` pull request may already hold the fix: review its preview, run the tests, merge. No compatible fix: name the override or major upgrade needed.
 - **End of life**: the date, and the upgrade path.
 - **New major version**: worth planning or not, with the breaking changes that matter here.
 - **Production error**: find the cause from the message, page and version; a minified stack points at the build of that version.

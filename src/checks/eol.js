@@ -33,12 +33,15 @@ export async function purlIndex(cacheDir, fetchImpl) {
 
 /** The release cycle a version belongs to: the longest release name that prefixes it. */
 export function matchCycle(releases, version) {
-  const v = parts(String(version).replace(/^[^\d]*/, ''))
+  const given = String(version).replace(/^[^\d]*/, '')
+  const v = parts(given)
   if (!v) return null
+  // A version only matches cycles it is precise enough for: "8" says nothing about 8.0 vs 8.4.
+  const precision = given.split('.').filter(Boolean).length
   let best = null
   for (const r of releases) {
     const n = String(r.name).split('.').map(Number)
-    if (n.some(Number.isNaN)) continue
+    if (n.some(Number.isNaN) || n.length > precision) continue
     if (n.every((x, i) => x === v[i]) && (!best || n.length > String(best.name).split('.').length)) best = r
   }
   return best

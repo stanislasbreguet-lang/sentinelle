@@ -16,7 +16,8 @@ import { desktop, telegram, webhook } from './alerts/channels.js'
 
 const PROJECT_FILES = ['package.json', 'package-lock.json', 'composer.json', 'composer.lock', '.nvmrc', '.node-version', '.stackalarm.yaml']
 const SECTIONS = ['news', 'audit', 'eol', 'major', 'errors', 'misc']
-export const FIX_BRANCH = 'sentinelle/fix-dependencies'
+// One branch per ecosystem (sentinelle/fix-npm, sentinelle/fix-composer): fixes never overwrite each other.
+export const fixBranch = (check) => `sentinelle/fix-${check}`
 
 /**
  * One pass over the configured projects.
@@ -181,13 +182,14 @@ async function fixPullRequest({ ctx, check, dir, branch, dryRun }) {
   const fix = await check.fix()
   if (!fix) return ''
   const { t, project, config, tmp } = ctx
-  if (dryRun) return `${t('fix.line', { url: `(dry run) ${FIX_BRANCH}` })}\n${fix.changed.join('\n')}`
+  const head = fixBranch(check.name)
+  if (dryRun) return `${t('fix.line', { url: `(dry run) ${head}` })}\n${fix.changed.join('\n')}`
   if (!project.repo) return ''
   const gate = github.allowed(project.repo, config.alerts.github.publicRepos)
   if (!gate.ok) return ''
-  const status = pushFiles({ dir, baseRef: ctx.ref, branch: FIX_BRANCH, files: fix.files, message: `${t('fix.title')}\n\n${fix.solved.join('\n')}\n`, tmp })
+  const status = pushFiles({ dir, baseRef: ctx.ref, branch: head, files: fix.files, message: `${t('fix.title')}\n\n${fix.solved.join('\n')}\n`, tmp })
   const url = github.pullRequest({
-    repo: project.repo, base: branch, head: FIX_BRANCH, label: config.alerts.github.label,
+    repo: project.repo, base: branch, head, label: config.alerts.github.label,
     title: t('fix.title'),
     body: t('fix.body', { how: fix.how, solved: fix.solved.join('\n'), changed: fix.changed.join('\n') }),
     tmp,

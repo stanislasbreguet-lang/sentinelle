@@ -64,3 +64,8 @@ test('alert text carries no link from the visitor', () => {
   const e = cleanReport({ message: 'Visit http://phish.example now' })
   assert.match(alertText('shop', e), /Visit \[link\] now/)
 })
+
+test('alertText: no visitor link in the page or the stack line either', () => {
+  const e = { type: 'error', message: 'x', page: '/ login at evil-site.com', stack: 'at f (https://evil.example/a.js:1:1)', release: '' }
+  assert.doesNotMatch(alertText('shop', e), /evil/)
+})

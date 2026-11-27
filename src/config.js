@@ -21,7 +21,8 @@ export const DEFAULTS = {
     composer: { enabled: true, minSeverity: 'moderate', majors: true, fixPullRequest: true },
     errors: { enabled: true },
   },
-  collector: { url: '', readSecret: 'sentinelle-collector-read', writeSecret: 'sentinelle-collector-write', workerName: 'sentinelle-collector' },
+  // d1Id is filled by `sentinelle collector deploy`; databaseName defaults to workerName.
+  collector: { url: '', d1Id: '', databaseName: '', readSecret: 'sentinelle-collector-read', writeSecret: 'sentinelle-collector-write', workerName: 'sentinelle-collector' },
   schedule: { daily: '08:37', errorsEveryMinutes: 60, label: 'io.github.sentinelle' },
   uptime: { intervalMinutes: 5 },
   stateDir: '',
@@ -49,6 +50,12 @@ export function validate(config) {
     if (p.branch && !/^[\w][\w./-]*$/.test(p.branch)) errors.push(`projects[${i}].branch is not a valid branch name`)
   }
   if (!['en', 'fr'].includes(config.language)) errors.push('language must be "en" or "fr"')
+  const daily = String(config.schedule?.daily ?? '')
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(daily)) errors.push('schedule.daily must be HH:MM')
+  const every = Number(config.schedule?.errorsEveryMinutes)
+  if (!Number.isInteger(every) || every < 5 || (60 % every !== 0 && every % 60 !== 0)) {
+    errors.push('schedule.errorsEveryMinutes must divide 60 (5, 10, 15, 20, 30) or be a multiple of 60')
+  }
   return errors
 }
 
@@ -61,9 +68,25 @@ export function load(file = configPath()) {
   return { ...config, _file: file }
 }
 
-/** Saves only what differs from the defaults is not worth the complexity: the whole file is written. */
+/** What differs from the defaults, so later versions can change a default the user never set. */
+function minimal(base, value) {
+  if (isObject(base) && isObject(value)) {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      const d = k in base ? minimal(base[k], v) : v
+      if (d !== undefined) out[k] = d
+    }
+    return Object.keys(out).length ? out : undefined
+  }
+  return JSON.stringify(base) === JSON.stringify(value) ? undefined : value
+}
+
+/** Validates, then writes only what differs from the defaults (language and projects always). */
 export function save(config) {
-  const { _file, _missing, ...data } = config
+  const { _file, _missing, ...full } = config
+  const errors = validate(full)
+  if (errors.length) throw new Error(`Not saved, invalid config:\n- ${errors.join('\n- ')}`)
+  const data = { language: full.language, ...minimal(DEFAULTS, full), projects: full.projects }
   const file = _file || configPath()
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const real = fs.existsSync(file) ? fs.realpathSync(file) : file

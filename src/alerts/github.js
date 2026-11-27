@@ -40,7 +40,7 @@ export function pullRequest({ repo, base, head, label, title, body, tmp }) {
   if (existing) return existing
   ensureLabel(repo, label)
   const bodyFile = path.join(tmp, 'pr.md')
-  fs.writeFileSync(bodyFile, body)
+  fs.writeFileSync(bodyFile, noMentions(body))
   const r = run('gh', ['pr', 'create', '-R', repo, '--base', base, '--head', head, '--label', label, '--title', title, '--body-file', bodyFile])
   return r.code === 0 ? r.stdout.trim() : ''
 }

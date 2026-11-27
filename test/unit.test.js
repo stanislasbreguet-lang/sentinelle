@@ -36,8 +36,8 @@ test('isStable and severity threshold', () => {
 })
 
 test('config merge keeps defaults and validate catches mistakes', () => {
-  const c = merge(structuredClone(DEFAULTS), { language: 'fr', alerts: { github: { label: 'surveillance' } } })
-  assert.equal(c.alerts.github.label, 'surveillance')
+  const c = merge(structuredClone(DEFAULTS), { language: 'fr', alerts: { github: { label: 'ops' } } })
+  assert.equal(c.alerts.github.label, 'ops')
   assert.equal(c.alerts.github.enabled, true)
   assert.equal(c.checks.npm.minSeverity, 'moderate')
   assert.deepEqual(validate({ ...c, projects: [{ name: 'a', path: '/x' }, { name: 'a', path: '/y' }] }), ['duplicate project name: a'])
@@ -141,4 +141,34 @@ test('@mentions from third-party text are neutralised in issues', async () => {
 test('a branch name that could be read as an option is refused', () => {
   const c = merge(structuredClone(DEFAULTS), {})
   assert.equal(validate({ ...c, projects: [{ name: 'a', path: '/x', branch: '--upload-pack=evil' }] }).length, 1)
+})
+
+test('matchCycle: a major alone does not match a minor cycle (PHP "^8" is not 8.0)', () => {
+  const php = [{ name: '8.4' }, { name: '8.0' }]
+  assert.equal(matchCycle(php, '8'), null)
+  assert.equal(matchCycle(php, '8.0').name, '8.0')
+  assert.equal(matchCycle([{ name: '24' }], '24').name, '24')
+})
+
+test('validate: schedule must be a real time and a usable interval', () => {
+  const c = (schedule) => merge(structuredClone(DEFAULTS), { schedule })
+  assert.deepEqual(validate(c({})), [])
+  assert.equal(validate(c({ daily: '8h30' })).length, 1)
+  assert.equal(validate(c({ errorsEveryMinutes: 45 })).length, 1)
+  assert.deepEqual(validate(c({ errorsEveryMinutes: 120 })), [])
+})
+
+test('save: refuses an invalid config and writes only what differs from the defaults', async () => {
+  const { save } = await import('../src/config.js')
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-')), 'config.json')
+  const config = { ...merge(structuredClone(DEFAULTS), { alerts: { github: { label: 'ops' } } }), _file: file }
+  save(config)
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { language: 'en', alerts: { github: { label: 'ops' } }, projects: [] })
+  config.projects.push({ name: 'My App', path: '/x' })
+  assert.throws(() => save(config), /Not saved/)
+})
+
+test('fix branches: one per ecosystem', async () => {
+  const { fixBranch } = await import('../src/run.js')
+  assert.notEqual(fixBranch('npm'), fixBranch('composer'))
 })

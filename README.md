@@ -25,7 +25,7 @@ Alerts go to a GitHub issue per repository (new items as comments), a desktop no
 Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.0
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.1
 sentinelle init
 sentinelle add ~/code/my-app --url https://my-app.example
 sentinelle run my-app --dry-run     # what would be reported, nothing sent
@@ -78,7 +78,7 @@ Then copy two files into the app:
 - [`collector/client.js`](collector/client.js) for browser errors: `watchErrors({ url: '<collector>/report', release })` once at startup, in production only (Next.js: `instrumentation-client.ts`).
 - [`collector/server.js`](collector/server.js) for server errors: `reportServerError({ url: '<collector>/report/server', token, project, release }, err, route)` (Next.js: `onRequestError` in `instrumentation.ts`; Cloudflare Worker: through a service binding, since a Worker cannot call another `*.workers.dev` of the same account).
 
-What the collector keeps: message, stack, page path (no query string), version, count. No IP, no cookie, nothing about the person. Occurrences of one bug are grouped across builds. It accepts browser reports only from your projects' origins, rate-limits each IP, caps each project at 500 distinct errors and forgets errors unseen for 90 days. A never-seen error triggers one Telegram message, 10 per hour at most.
+What the collector keeps: message, stack, page path (no query string), version, count. No IP, no cookie, nothing about the person. Occurrences of one bug are grouped across builds. It accepts browser reports only from your projects' origins, rate-limits each IP, caps each project at 500 distinct errors and forgets errors unseen for 90 days. A never-seen error triggers one Telegram message: at most 10 per hour for browser errors and 30 for server errors.
 
 ## Uptime
 

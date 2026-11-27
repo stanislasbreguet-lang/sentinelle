@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { DEFAULTS, activeProjects, load, save } from './config.js'
+import { activeProjects, load, save } from './config.js'
 import { configPath, expand, stateDir } from './paths.js'
 import { runAll } from './run.js'
 import { add, remove } from './commands/add.js'
@@ -74,6 +74,7 @@ export async function main(argv) {
       return
     case 'run': {
       needConfig()
+      if (args[0] && !config.projects.some((p) => p.name === args[0])) throw new Error(`No project named ${args[0]}. See \`sentinelle list\`.`)
       const failures = await runAll(config, { mode: o.errors ? 'errors' : 'all', only: args[0], dryRun: o['dry-run'], injectTest: o['inject-test'], baseline: o.baseline })
       process.exitCode = failures ? 1 : 0
       return
@@ -124,5 +125,3 @@ function doctor(config) {
   const log = path.join(stateDir(config), 'sentinelle.log')
   if (fs.existsSync(log)) console.log(`Last log lines (${log}):\n${fs.readFileSync(log, 'utf8').trim().split('\n').slice(-5).join('\n')}`)
 }
-
-export { DEFAULTS }

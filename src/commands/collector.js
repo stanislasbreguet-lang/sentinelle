@@ -38,6 +38,9 @@ function ensureToken(name) {
 
 export function deploy(config, log = console.log) {
   const c = config.collector
+  for (const p of config.projects) {
+    if (p.enabled !== false && p.errors && !p.url) log(`${p.name}: no url, so the collector will refuse its reports (sentinelle add <dir> --url <production url>).`)
+  }
   const work = path.join(stateDir(config), 'collector')
   fs.rmSync(work, { recursive: true, force: true })
   fs.mkdirSync(work, { recursive: true })

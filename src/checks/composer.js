@@ -92,7 +92,8 @@ export async function check(ctx) {
 
 /** composer update of the vulnerable packages, lockfile only. */
 function fix(ctx, dir) {
-  const vulnerable = [...new Set(audit(dir, 'info').map((a) => a.pkg))]
+  const found = audit(dir, 'info')
+  const vulnerable = [...new Set(found.map((a) => a.pkg))]
   if (!vulnerable.length) return null
   const fixDir = path.join(ctx.tmp, 'composer-fix')
   fs.cpSync(dir, fixDir, { recursive: true })
@@ -100,7 +101,7 @@ function fix(ctx, dir) {
   const after = fs.readFileSync(path.join(fixDir, 'composer.lock'), 'utf8')
   if (after === ctx.files['composer.lock']) return null
   const left = new Set(audit(fixDir, 'info').map((a) => a.url))
-  const solved = audit(dir, 'info').filter((a) => !left.has(a.url))
+  const solved = found.filter((a) => !left.has(a.url))
   if (!solved.length) return null
   const v = (l) => lockPackages(JSON.parse(l)).map((p) => `${p.name}@${p.version}`)
   const old = new Set(v(ctx.files['composer.lock']))

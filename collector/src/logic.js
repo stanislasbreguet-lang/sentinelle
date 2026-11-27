@@ -77,8 +77,8 @@ export function alertText(project, e, language = 'en') {
   return [
     `🔴 ${project} · ${w.new} (${e.type === 'server' ? w.server : w.browser})`,
     withoutLinks(e.message.slice(0, 200)),
-    [e.page && `${w.page} ${e.page}`, e.release && `${w.version} ${e.release.slice(0, 7)}`].filter(Boolean).join(' · '),
-    topFrame(e.stack),
+    [e.page && `${w.page} ${withoutLinks(e.page)}`, e.release && `${w.version} ${e.release.slice(0, 7)}`].filter(Boolean).join(' · '),
+    withoutLinks(topFrame(e.stack) ?? ''),
   ]
     .filter(Boolean)
     .join('\n')

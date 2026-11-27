@@ -1,6 +1,6 @@
 {
   "name": "sentinelle",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Watch your apps in production: vulnerabilities, end-of-life, outdated majors, runtime errors and uptime. Alerts only when something is new.",
   "type": "module",
   "bin": {
@@ -10,13 +10,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/unit.test.js collector/test/logic.test.js",
     "test:e2e": "node test/e2e.mjs"
   },
   "files": [
     "bin",
     "src",
     "collector",
+    "!collector/test",
     "templates",
     "README.md",
     "README.fr.md",

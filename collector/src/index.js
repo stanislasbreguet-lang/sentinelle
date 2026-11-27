@@ -107,13 +107,14 @@ async function store(env, ctx, project, e) {
   if (inserted.meta.changes > 0) ctx.waitUntil(alert(env, project, e, now))
 }
 
-// Instant alert. Browser errors are capped per hour (one pause message past the limit, then
-// the next `sentinelle run` files everything); server errors, which need the write token,
-// always go out, so forged browser reports cannot silence them.
+// Instant alert, capped per hour (one pause message past the limit, then the next
+// `sentinelle run` files everything). Browser and server errors have separate caps, so
+// forged browser reports cannot silence the server, and a crash loop cannot flood the chat.
 async function alert(env, project, e, now) {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT) return
-  const max = Number(env.MAX_ALERTS_PER_HOUR) || 10
-  const n = e.type === 'server' ? 0 : (await env.DB.prepare("SELECT COUNT(*) AS n FROM errors WHERE first_seen > ? AND type != 'server'").bind(now - 3600e3).first()).n
+  const server = e.type === 'server'
+  const max = server ? 30 : Number(env.MAX_ALERTS_PER_HOUR) || 10
+  const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM errors WHERE first_seen > ? AND type ${server ? '=' : '!='} 'server'`).bind(now - 3600e3).first()
   if (n > max + 1) return
   const text = n === max + 1 ? words(env.LANGUAGE).paused(max) : alertText(project, e, env.LANGUAGE)
   try {

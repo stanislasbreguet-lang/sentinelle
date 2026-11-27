@@ -102,9 +102,8 @@ function fix(ctx, dir) {
     if (after !== ctx.files[f]) changed[f] = after
   }
   if (!Object.keys(changed).length) return null
-  const before = new Set(audit(dir, 'info').map((a) => a.url))
   const after = new Set(audit(fixDir, 'info').map((a) => a.url))
-  const solved = audit(dir, 'info').filter((a) => !after.has(a.url) && before.has(a.url))
+  const solved = audit(dir, 'info').filter((a) => !after.has(a.url))
   if (!solved.length) return null
   const versions = (l) => Object.entries(JSON.parse(l).packages ?? {}).filter(([k]) => k).map(([k, v]) => `${k.replace(/^.*node_modules\//, '')}@${v.version}`)
   const old = new Set(versions(ctx.files['package-lock.json']))

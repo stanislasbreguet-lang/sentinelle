@@ -36,5 +36,3 @@ export function setSecret(name, value) {
   }
   throw new Error(`No keychain on this system: set ${envName(name)} in the environment instead.`)
 }
-
-export const secretEnvName = envName

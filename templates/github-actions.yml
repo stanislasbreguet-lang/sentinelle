@@ -8,6 +8,8 @@
 #        "alerts": { "desktop": { "enabled": false }, "github": { "publicRepos": true } },
 #        "projects": [{ "name": "my-app", "path": ".", "repo": "OWNER/REPO", "branch": "main", "url": "https://my-app.example" }]
 #      }
+#    Fix pull requests: Settings > Actions > General > "Allow GitHub Actions to create and approve
+#    pull requests". Pull requests opened with this token do not trigger your other workflows.
 #    "publicRepos": true lets sentinelle open issues on a public repository: vulnerabilities
 #    then become visible before they are fixed. Leave it out on anything sensitive.
 # 3. Optional secrets (Settings > Secrets and variables > Actions), named after the config's secret names:
@@ -56,7 +58,7 @@ jobs:
         run: |
           git config user.name "sentinelle"
           git config user.email "sentinelle@users.noreply.github.com"
-          npx -y github:stanislasbreguet-lang/sentinelle#v0.1.0 run
+          npx -y github:stanislasbreguet-lang/sentinelle#v0.1.1 run
       - name: Keep what was reported
         if: always()
         uses: actions/cache/save@v4
