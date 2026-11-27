@@ -23,8 +23,9 @@ export const FIX_BRANCH = 'sentinelle/fix-dependencies'
  *   mode: 'all' (daily checks + errors), 'errors' (errors only)
  *   dryRun: print what would be reported, publish and remember nothing
  *   injectTest: add a fake item, to test the whole chain
+ *   baseline: remember everything found as already reported, send nothing (first adoption)
  */
-export async function runAll(config, { mode = 'all', only, dryRun = false, injectTest = false, out = console, fetchImpl = fetch } = {}) {
+export async function runAll(config, { mode = 'all', only, dryRun = false, injectTest = false, baseline = false, out = console, fetchImpl = fetch } = {}) {
   const state = new State(stateDir(config))
   const release = dryRun ? () => {} : state.lock()
   if (!release) {
@@ -36,7 +37,7 @@ export async function runAll(config, { mode = 'all', only, dryRun = false, injec
     state.log(`start (${mode}${dryRun ? ', dry run' : ''})`)
     for (const project of activeProjects(config, only)) {
       try {
-        await runProject({ config, project, state, mode, dryRun, injectTest, out, fetchImpl })
+        await runProject({ config, project, state, mode, dryRun, injectTest, baseline, out, fetchImpl })
       } catch (err) {
         failures++
         state.log(`${project.name}: ${err.message}`)
@@ -51,7 +52,7 @@ export async function runAll(config, { mode = 'all', only, dryRun = false, injec
   return failures
 }
 
-export async function runProject({ config, project, state, mode, dryRun, injectTest, out, fetchImpl }) {
+export async function runProject({ config, project, state, mode, dryRun, injectTest, baseline = false, out, fetchImpl }) {
   const t = translator(config.language)
   const dir = expand(project.path)
   const branch = project.branch || 'main'
@@ -81,18 +82,29 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
       if (config.checks.composer.enabled && composer.applies(ctx)) await attempt('composer', async () => { const r = await composer.check(ctx); candidates.push(...r.eol); return r })
       if (config.checks.eol.enabled) await attempt('eol', () => eol.check(ctx, candidates))
       if (config.checks.news.enabled) await attempt('news', () => news.check(ctx))
-      if (injectTest) results.push({ name: 'test', items: [{ key: 'test:injection', section: 'misc', text: t('test.item') }] })
+      // Always present, so its key is cleared after an injection and the next one fires again.
+      results.push({ name: 'test', items: injectTest ? [{ key: 'test:injection', section: 'misc', text: t('test.item') }] : [] })
     }
     if (config.checks.errors.enabled && errors.applies(ctx)) await attempt('errors', () => errors.check(ctx))
 
     const news_ = results.map((r) => ({ ...r, fresh: fresh(r.items, state.seen(project.name, r.name)) }))
     const newItems = news_.flatMap((r) => r.fresh)
     const blocks = news_.flatMap((r) => r.blocks ?? [])
+    // A partial check (some lookups failed) or an accumulating one (errors) adds to what was
+    // seen instead of replacing it: an item it could not see this time must not come back as new.
     const remember = () => {
       for (const r of news_) {
-        state.remember(project.name, r.name, r.items.map((i) => i.key))
+        const keys = r.items.map((i) => i.key)
+        state.remember(project.name, r.name, r.partial || r.accumulate ? [...state.seen(project.name, r.name), ...keys] : keys)
         for (const p of r.pending ?? []) if (fs.existsSync(p.from)) fs.copyFileSync(p.from, p.to)
       }
+    }
+
+    if (baseline && !dryRun) {
+      remember()
+      state.log(`${project.name}: baseline, ${newItems.length} item(s) recorded as already reported`)
+      out.log(`${project.name}: ${newItems.length} item(s) recorded as already reported`)
+      return
     }
 
     if (!newItems.length && !blocks.length) {
@@ -107,8 +119,13 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
     // A new vulnerability with a compatible fix: prepare the fix pull request.
     const fixable = news_.filter((r) => r.fix && r.fresh.some((i) => i.section === 'audit'))
     for (const r of fixable) {
-      const line = await fixPullRequest({ ctx, check: r, dir, branch, dryRun })
-      if (line) body += `\n${line}\n`
+      try {
+        const line = await fixPullRequest({ ctx, check: r, dir, branch, dryRun })
+        if (line) body += `\n${line}\n`
+      } catch (err) {
+        // A fix that cannot be pushed must never hold the alert back.
+        ctx.warn(`fix pull request: ${err.message}`)
+      }
     }
     body += `\n---\n${t('issue.footer', { date: new Date().toLocaleString(config.language === 'fr' ? 'fr-FR' : 'en-GB') })}\n`
 
@@ -119,22 +136,23 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
 
     const sections = [...new Set([...newItems.map((i) => i.section), ...blocks.map((b) => b.section)])].map((s) => t(`section.${s}`))
     const summary = t('notify.new', { n: newItems.length + blocks.length, sections: sections.join(', ') })
-    let delivered = false
+    // Delivered as soon as one channel succeeds: the items are then remembered, so no channel
+    // repeats them. A GitHub refusal (public repo, gh logged out) is logged, not retried forever.
+    const sent = []
     let link = ''
     const gh = config.alerts.github
     if (gh.enabled && project.repo) {
       const r = github.publish({ repo: project.repo, label: gh.label, title: t('issue.title'), body, allowPublic: gh.publicRepos, tmp })
-      if (r.ok) { delivered = true; link = r.url } else ctx.warn(`GitHub: ${r.reason}`)
+      if (r.ok) { sent.push('github'); link = r.url } else ctx.warn(`GitHub: ${r.reason}`)
     }
-    // Without GitHub, any other channel that succeeds counts as delivered.
-    const githubRequired = gh.enabled && Boolean(project.repo)
-    if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary}${link ? ` (${t('notify.issue')})` : ''}`) && !githubRequired) delivered = true
-    if (config.alerts.telegram.enabled && (await telegram(config.alerts.telegram, `🔔 ${project.name}: ${summary}${link ? `\n${link}` : ''}`, fetchImpl)) && !githubRequired) delivered = true
-    if (config.alerts.webhook.enabled && (await webhook(config.alerts.webhook, { project: project.name, text: `${project.name}: ${summary}${link ? ` ${link}` : ''}`, url: link, items: newItems }, fetchImpl)) && !githubRequired) delivered = true
+    if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary}${link ? ` (${t('notify.issue')})` : ''}`)) sent.push('desktop')
+    if (config.alerts.telegram.enabled && (await telegram(config.alerts.telegram, `🔔 ${project.name}: ${summary}${link ? `\n${link}` : ''}`, fetchImpl))) sent.push('telegram')
+    if (config.alerts.webhook.enabled && (await webhook(config.alerts.webhook, { project: project.name, text: `${project.name}: ${summary}${link ? ` ${link}` : ''}`, url: link, items: newItems }, fetchImpl))) sent.push('webhook')
+    const delivered = sent.length > 0
 
     if (delivered) {
       remember()
-      state.log(`${project.name}: reported${link ? `, ${link}` : ''}`)
+      state.log(`${project.name}: reported (${sent.join(', ')})${link ? `, ${link}` : ''}`)
     } else {
       // State is kept: the same items are tried again on the next run.
       state.log(`${project.name}: not delivered, state kept`)

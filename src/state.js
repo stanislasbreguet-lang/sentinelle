@@ -42,8 +42,13 @@ export class State {
     try {
       fs.writeFileSync(f, String(process.pid), { flag: 'wx' })
     } catch {
-      const pid = Number(fs.readFileSync(f, 'utf8'))
-      if (pid && alive(pid)) return null
+      let pid = 0, age = 0
+      try {
+        pid = Number(fs.readFileSync(f, 'utf8'))
+        age = Date.now() - fs.statSync(f).mtimeMs
+      } catch { /* released meanwhile */ }
+      // A run never lasts 6 hours: an older lock is stale even if its pid was reused.
+      if (pid && alive(pid) && age < 6 * 3600e3) return null
       fs.writeFileSync(f, String(process.pid))
     }
     return () => fs.rmSync(f, { force: true })

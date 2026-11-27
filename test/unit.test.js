@@ -120,3 +120,25 @@ test('collector origins: enabled projects with errors and a url', () => {
     { 'https://a.app': 'a' },
   )
 })
+
+test('pinnedVersion: what a constraint pins, nothing for open ranges', async () => {
+  const { pinnedVersion } = await import('../src/versions.js')
+  assert.equal(pinnedVersion('^24'), '24')
+  assert.equal(pinnedVersion('~8.2'), '8.2')
+  assert.equal(pinnedVersion('24.x'), '24')
+  assert.equal(pinnedVersion('8.2.*'), '8.2')
+  assert.equal(pinnedVersion('v22.1.0\n'), '22.1.0')
+  assert.equal(pinnedVersion('>=18'), null)
+  assert.equal(pinnedVersion('18 || 20'), null)
+  assert.equal(pinnedVersion('lts/iron'), null)
+})
+
+test('@mentions from third-party text are neutralised in issues', async () => {
+  const { noMentions } = await import('../src/alerts/github.js')
+  assert.equal(noMentions('ping @someone, mail a@b.c, `@code`'), 'ping @​someone, mail a@b.c, `@code`')
+})
+
+test('a branch name that could be read as an option is refused', () => {
+  const c = merge(structuredClone(DEFAULTS), {})
+  assert.equal(validate({ ...c, projects: [{ name: 'a', path: '/x', branch: '--upload-pack=evil' }] }).length, 1)
+})

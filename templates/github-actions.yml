@@ -56,7 +56,7 @@ jobs:
         run: |
           git config user.name "sentinelle"
           git config user.email "sentinelle@users.noreply.github.com"
-          npx -y github:stanislasbreguet-lang/sentinelle run
+          npx -y github:stanislasbreguet-lang/sentinelle#v0.1.0 run
       - name: Keep what was reported
         if: always()
         uses: actions/cache/save@v4

@@ -1,7 +1,9 @@
 // Pure logic of the collector: cleaning a report and grouping occurrences of one bug.
 // Nothing personal is kept: no IP, no cookie, no URL query string.
 
-export const LIMITS = { body: 8192, message: 300, stack: 2000, page: 200, release: 40, perProject: 500 }
+// perProject: distinct errors kept; browserShare of them at most may come from browsers, so
+// spoofed browser reports cannot crowd out server errors (which need the write token).
+export const LIMITS = { body: 8192, message: 300, stack: 2000, page: 200, release: 40, perProject: 500, browserShare: 400 }
 export const TYPES = ['error', 'rejection', 'server']
 
 // Errors that do not come from the app: browser extensions, opaque third-party scripts, known noise.
@@ -66,12 +68,15 @@ const WORDS = {
 }
 export const words = (language) => WORDS[language] ?? WORDS.en
 
+// Links are cut out of visitor text: the owner's own bot must not carry someone else's link.
+export const withoutLinks = (s) => s.replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[link]').replace(/\b[\w-]+\.(?:com|net|org|io|ru|xyz|top|info|biz|link|click|app|dev|me|co)\b\S*/gi, '[link]')
+
 // Telegram alert: plain text (no formatting is interpreted), since the message comes from a visitor.
 export function alertText(project, e, language = 'en') {
   const w = words(language)
   return [
     `🔴 ${project} · ${w.new} (${e.type === 'server' ? w.server : w.browser})`,
-    e.message.slice(0, 200),
+    withoutLinks(e.message.slice(0, 200)),
     [e.page && `${w.page} ${e.page}`, e.release && `${w.version} ${e.release.slice(0, 7)}`].filter(Boolean).join(' · '),
     topFrame(e.stack),
   ]

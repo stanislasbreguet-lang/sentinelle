@@ -50,3 +50,15 @@ export async function pool(items, limit, fn) {
   )
   return out
 }
+
+/**
+ * The version a constraint pins, for end-of-life lookups: "^24", "~8.2", "24.x", "8.2.*",
+ * "v22.1.0", "lts/iron"-free numbers. Open ranges (">=18", "18 || 20") say nothing about
+ * what runs: null.
+ */
+export function pinnedVersion(v) {
+  const s = String(v ?? '').trim()
+  if (!s || /[<>|]|\s-\s/.test(s)) return null
+  const m = s.replace(/^[=^~v]+/, '').match(/^(\d+(?:\.\d+){0,2})(?:\.[x*])?$/)
+  return m ? m[1] : null
+}

@@ -95,21 +95,25 @@ async function store(env, ctx, project, e) {
   ).bind(now, e.page, e.release, project, id).run()
   if (updated.meta.changes > 0) return
 
-  // New error: capped per project, so a flood of forged reports cannot fill the database.
-  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM errors WHERE project = ?').bind(project).first()
-  if (n >= LIMITS.perProject) return
+  // New error: capped per project, so a flood of forged reports cannot fill the database;
+  // browser reports (forgeable) only get their share, server errors keep room.
+  const { n, browser } = await env.DB.prepare(
+    "SELECT COUNT(*) AS n, SUM(type != 'server') AS browser FROM errors WHERE project = ?",
+  ).bind(project).first()
+  if (n >= LIMITS.perProject || (e.type !== 'server' && (browser ?? 0) >= LIMITS.browserShare)) return
   const inserted = await env.DB.prepare(
     'INSERT OR IGNORE INTO errors (project, fingerprint, type, message, stack, page, release, first_seen, last_seen, count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)',
   ).bind(project, id, e.type, e.message, e.stack, e.page, e.release, now, now).run()
   if (inserted.meta.changes > 0) ctx.waitUntil(alert(env, project, e, now))
 }
 
-// Instant alert, capped: past the limit in one hour, one pause message, then the next
-// `sentinelle run` files everything in the issue.
+// Instant alert. Browser errors are capped per hour (one pause message past the limit, then
+// the next `sentinelle run` files everything); server errors, which need the write token,
+// always go out, so forged browser reports cannot silence them.
 async function alert(env, project, e, now) {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT) return
   const max = Number(env.MAX_ALERTS_PER_HOUR) || 10
-  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM errors WHERE first_seen > ?').bind(now - 3600e3).first()
+  const n = e.type === 'server' ? 0 : (await env.DB.prepare("SELECT COUNT(*) AS n FROM errors WHERE first_seen > ? AND type != 'server'").bind(now - 3600e3).first()).n
   if (n > max + 1) return
   const text = n === max + 1 ? words(env.LANGUAGE).paused(max) : alertText(project, e, env.LANGUAGE)
   try {
@@ -130,7 +134,7 @@ async function list(req, env, params) {
   if (!project) return empty(400)
   const days = Math.min(Math.max(Number(params.get('days')) || 30, 1), 90)
   const { results } = await env.DB.prepare(
-    'SELECT fingerprint, type, message, stack, page, release, first_seen, last_seen, count FROM errors WHERE project = ? AND last_seen >= ? ORDER BY last_seen DESC LIMIT 200',
+    'SELECT fingerprint, type, message, stack, page, release, first_seen, last_seen, count FROM errors WHERE project = ? AND last_seen >= ? ORDER BY first_seen DESC LIMIT 200',
   ).bind(project, Date.now() - days * 864e5).all()
   return Response.json(results, { headers: { 'cache-control': 'no-store' } })
 }

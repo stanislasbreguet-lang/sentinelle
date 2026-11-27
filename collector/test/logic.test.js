@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { alertText, cleanReport, fingerprint, normalizeMessage, safeEqual, topFrame } from '../src/logic.js'
+import { alertText, withoutLinks, cleanReport, fingerprint, normalizeMessage, safeEqual, topFrame } from '../src/logic.js'
 
 test('cleanReport keeps the path without query or fragment', () => {
   const e = cleanReport({ message: 'boom', stack: 'x', page: '/game/42?token=secret#a', release: 'abc123' })
@@ -56,4 +56,11 @@ test('alertText is plain, short text in the chosen language', () => {
   const e = cleanReport({ message: 'boom', type: 'server', page: '/api/x?t=1', release: 'abcdef123456', stack: 'at f (https://a.b/c-AAAAAAAA.js:1:2)' })
   assert.equal(alertText('shop', e), '🔴 shop · new error (server)\nboom\npage /api/x · version abcdef1\nat f (/c-*.js)')
   assert.match(alertText('shop', e, 'fr'), /nouvelle erreur \(serveur\)/)
+})
+
+test('alert text carries no link from the visitor', () => {
+  assert.equal(withoutLinks('go to https://evil.example/x or www.evil.io now, or evil-site.com/login'), 'go to [link] or [link] now, or [link]')
+  assert.equal(withoutLinks('Cannot read index.js line 3'), 'Cannot read index.js line 3')
+  const e = cleanReport({ message: 'Visit http://phish.example now' })
+  assert.match(alertText('shop', e), /Visit \[link\] now/)
 })

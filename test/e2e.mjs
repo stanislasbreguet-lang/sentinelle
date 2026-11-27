@@ -121,6 +121,14 @@ try {
   cli('run', 'npmapp')
   check('then silence', !/comment|create/.test(ghCalls()))
 
+  console.log('5. baseline on a fresh state: nothing sent, then silence')
+  const fresh = { ...env, SENTINELLE_STATE: path.join(T, 'state-baseline') }
+  fs.writeFileSync(ghLog, '')
+  spawnSync(process.execPath, [CLI, 'run', '--baseline'], { env: fresh, encoding: 'utf8', timeout: 600_000 })
+  check('baseline sends nothing', !/create|comment/.test(ghCalls()))
+  spawnSync(process.execPath, [CLI, 'run'], { env: fresh, encoding: 'utf8', timeout: 600_000 })
+  check('the next run is silent', !/create|comment/.test(ghCalls()))
+
   console.log(`\n${ok} checks passed`)
 } finally {
   fs.rmSync(T, { recursive: true, force: true })

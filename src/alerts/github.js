@@ -7,6 +7,9 @@ import { repoVisibility } from '../git.js'
 // label; new items are added as comments. Public repos are refused unless allowed:
 // a list of unfixed vulnerabilities is better kept private.
 
+// Advisory titles and news are third-party text: an @name in them must not notify anyone.
+export const noMentions = (s) => s.replace(/(^|[^\w`])@(?=[A-Za-z0-9])/g, '$1@\u200b')
+
 export function allowed(repo, allowPublic) {
   const v = repoVisibility(repo)
   if (!v) return { ok: false, reason: `cannot read ${repo} with gh` }
@@ -22,7 +25,7 @@ export function publish({ repo, label, title, body, allowPublic, tmp }) {
   const gate = allowed(repo, allowPublic)
   if (!gate.ok) return gate
   const bodyFile = path.join(tmp, 'issue.md')
-  fs.writeFileSync(bodyFile, body)
+  fs.writeFileSync(bodyFile, noMentions(body))
   const open = run('gh', ['issue', 'list', '-R', repo, '--label', label, '--state', 'open', '--json', 'number', '--jq', '.[0].number // empty'])
   const number = open.stdout.trim()
   const r = number

@@ -7,7 +7,7 @@ workers_dev = true
 
 [[d1_databases]]
 binding = "DB"
-database_name = "__NAME__"
+database_name = "__DB_NAME__"
 database_id = "__D1_ID__"
 
 # 30 reports per minute per IP address (the IP feeds the counter, it is never stored).

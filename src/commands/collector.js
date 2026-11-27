@@ -47,23 +47,24 @@ export function deploy(config, log = console.log) {
   if (wrangler(['whoami'], { cwd: work }).code !== 0) throw new Error('wrangler is not logged in: run `npx wrangler login` in a terminal, then try again.')
 
   if (!c.d1Id) {
-    const r = wrangler(['d1', 'create', c.workerName], { cwd: work })
+    const r = wrangler(['d1', 'create', c.databaseName || c.workerName], { cwd: work })
     const id = (r.stdout + r.stderr).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?.[0]
     if (!id) throw new Error(`D1 database not created: ${(r.stderr || r.stdout).slice(0, 400)}`)
     c.d1Id = id
     save(config)
-    log(`D1 database ${c.workerName} created`)
+    log(`D1 database ${c.databaseName || c.workerName} created`)
   }
 
   const toml = fs
     .readFileSync(path.join(SOURCE, 'wrangler.template.toml'), 'utf8')
+    .replace('__DB_NAME__', c.databaseName || c.workerName)
     .replaceAll('__NAME__', c.workerName)
     .replace('__D1_ID__', c.d1Id)
     .replace('__ORIGINS__', JSON.stringify(origins(config)))
     .replace('__LANGUAGE__', config.language)
   fs.writeFileSync(path.join(work, 'wrangler.toml'), toml)
 
-  const schema = wrangler(['d1', 'execute', c.workerName, '--remote', '--file', 'schema.sql'], { cwd: work })
+  const schema = wrangler(['d1', 'execute', c.databaseName || c.workerName, '--remote', '--file', 'schema.sql'], { cwd: work })
   if (schema.code !== 0) throw new Error(`schema: ${schema.stderr.slice(0, 400)}`)
   const d = wrangler(['deploy'], { cwd: work })
   if (d.code !== 0) throw new Error(`deploy: ${d.stderr.slice(0, 400)}`)

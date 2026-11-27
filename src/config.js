@@ -46,6 +46,7 @@ export function validate(config) {
     names.add(p.name)
     if (!p.path) errors.push(`projects[${i}].path is required`)
     if (p.url && !/^https?:\/\//.test(p.url)) errors.push(`projects[${i}].url must start with http(s)://`)
+    if (p.branch && !/^[\w][\w./-]*$/.test(p.branch)) errors.push(`projects[${i}].branch is not a valid branch name`)
   }
   if (!['en', 'fr'].includes(config.language)) errors.push('language must be "en" or "fr"')
   return errors

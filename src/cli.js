@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { DEFAULTS, activeProjects, load, save } from './config.js'
-import { configPath, stateDir } from './paths.js'
+import { configPath, expand, stateDir } from './paths.js'
 import { runAll } from './run.js'
 import { add, remove } from './commands/add.js'
 import * as schedule from './commands/schedule.js'
@@ -19,7 +19,8 @@ Usage:
   sentinelle add <dir> [--url URL] [--errors] [--name NAME] [--branch BRANCH]
   sentinelle remove <name>                 pause a project (state kept)
   sentinelle list                          watched projects
-  sentinelle run [name] [--errors] [--dry-run] [--inject-test]
+  sentinelle run [name] [--errors] [--dry-run] [--inject-test] [--baseline]
+                                           --baseline: record what exists as already reported, send nothing
   sentinelle schedule install|uninstall|status
   sentinelle collector deploy              deploy the error collector (Cloudflare, free plan)
   sentinelle telegram                      create the Telegram bot for alerts (interactive)
@@ -36,7 +37,7 @@ export async function main(argv) {
     allowPositionals: true,
     options: {
       url: { type: 'string' }, name: { type: 'string' }, branch: { type: 'string' }, language: { type: 'string' },
-      errors: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'inject-test': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      errors: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'inject-test': { type: 'boolean' }, baseline: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   })
   if (!command || command === 'help' || o.help) return void console.log(HELP)
@@ -73,7 +74,7 @@ export async function main(argv) {
       return
     case 'run': {
       needConfig()
-      const failures = await runAll(config, { mode: o.errors ? 'errors' : 'all', only: args[0], dryRun: o['dry-run'], injectTest: o['inject-test'] })
+      const failures = await runAll(config, { mode: o.errors ? 'errors' : 'all', only: args[0], dryRun: o['dry-run'], injectTest: o['inject-test'], baseline: o.baseline })
       process.exitCode = failures ? 1 : 0
       return
     }
@@ -113,7 +114,7 @@ function doctor(config) {
   line(run('gh', ['auth', 'status']).code === 0, 'gh logged in (issues and pull requests)', 'gh auth login')
   line(has('npm'), 'npm (npm projects)')
   line(has('composer'), 'composer (PHP projects)', 'optional')
-  line(has(config.checks.news.command), `${config.checks.news.command} (security news)`, 'optional: https://github.com/yoanbernabeu/stackalarm')
+  line(has(expand(config.checks.news.command)), `${config.checks.news.command} (security news)`, 'optional: https://github.com/yoanbernabeu/stackalarm')
   if (config.collector.url) {
     line(Boolean(getSecret(config.collector.readSecret)), `collector read token (${config.collector.readSecret})`, 'sentinelle collector deploy')
   }

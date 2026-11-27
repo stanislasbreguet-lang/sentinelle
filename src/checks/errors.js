@@ -38,5 +38,6 @@ export async function check(ctx) {
     signal: AbortSignal.timeout(20_000),
   })
   if (!res.ok) throw new Error(`collector answered ${res.status}`)
-  return { items: toItems(await res.json(), ctx.t, ctx.config.language) }
+  // Accumulate: an error that drops out of the collector's window must not come back as new.
+  return { items: toItems(await res.json(), ctx.t, ctx.config.language), accumulate: true }
 }

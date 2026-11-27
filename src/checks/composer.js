@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { has, run } from '../exec.js'
-import { atLeast, isStable, majorBehind, pool } from '../versions.js'
+import { atLeast, isStable, majorBehind, pinnedVersion, pool } from '../versions.js'
 
 // Composer: vulnerable packages (composer audit on the lockfile), direct requirements
 // a major version behind (Packagist), and end-of-life candidates (PHP, Laravel, Symfony…).
@@ -19,7 +19,7 @@ export function audit(dir, minSeverity) {
   const r = run('composer', ['audit', '--locked', '--format=json', '--no-interaction', '--no-plugins'], { cwd: dir })
   let data
   try {
-    data = JSON.parse(r.stdout || '{}')
+    data = JSON.parse(r.stdout)
   } catch {
     throw new Error(`composer audit returned no JSON: ${r.stderr.slice(0, 300)}`)
   }
@@ -43,7 +43,8 @@ export function directRequirements(composerJson, lock) {
 
 async function latestVersion(name, fetchImpl) {
   const res = await fetchImpl(`https://repo.packagist.org/p2/${name}.json`, { signal: AbortSignal.timeout(15_000) })
-  if (!res.ok) return null
+  if (res.status === 404) return null // private package: nothing to compare
+  if (!res.ok) throw new Error(`packagist ${res.status}`)
   const list = (await res.json()).packages?.[name] ?? []
   return list.map((p) => p.version).find(isStable) ?? null
 }
@@ -66,8 +67,9 @@ export async function check(ctx) {
   }
 
   const direct = directRequirements(composerJson, lock)
+  let partial = false
   if (opts.majors) {
-    const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => null))
+    const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => { partial = true; return null }))
     direct.forEach((d, i) => {
       if (latest[i] && majorBehind(d.version, latest[i])) {
         const line = latest[i].replace(/^v/, '').split('.')
@@ -81,10 +83,11 @@ export async function check(ctx) {
   }
 
   const eol = direct.map((d) => ({ purl: `pkg:composer/${d.name}`, version: d.version }))
-  const php = composerJson.require?.php ?? composerJson.config?.platform?.php
-  if (php) eol.push({ product: 'php', version: String(php) })
+  // What runs: the platform PHP when declared, else require.php when it pins a version.
+  const php = [composerJson.config?.platform?.php, composerJson.require?.php].map(pinnedVersion).find(Boolean)
+  if (php) eol.push({ product: 'php', version: php })
 
-  return { items, eol, fix: opts.fixPullRequest ? () => fix(ctx, dir) : null }
+  return { items, eol, partial, fix: opts.fixPullRequest ? () => fix(ctx, dir) : null }
 }
 
 /** composer update of the vulnerable packages, lockfile only. */

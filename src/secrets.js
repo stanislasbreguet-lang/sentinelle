@@ -23,7 +23,9 @@ export function getSecret(name) {
 
 export function setSecret(name, value) {
   if (process.platform === 'darwin') {
-    const r = run('security', ['add-generic-password', '-U', '-s', name, '-a', 'sentinelle', '-w', value])
+    // Through `security -i` on stdin: the value never shows in the process list.
+    const q = (x) => `"${String(x).replace(/["\\]/g, '\\$&')}"`
+    const r = run('security', ['-i'], { input: `add-generic-password -U -s ${q(name)} -a sentinelle -w ${q(value)}\n` })
     if (r.code !== 0) throw new Error(`keychain: ${r.stderr}`)
     return 'macOS Keychain'
   }

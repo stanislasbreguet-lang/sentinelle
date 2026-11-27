@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { run, has } from '../exec.js'
 import { getSecret } from '../secrets.js'
+import { expand } from '../paths.js'
 
 // Security news through stackalarm (https://github.com/yoanbernabeu/stackalarm), when it
 // is installed and the project has a .stackalarm.yaml on its deployed branch. stackalarm
@@ -10,7 +11,8 @@ import { getSecret } from '../secrets.js'
 
 export async function check(ctx) {
   const opts = ctx.config.checks.news
-  if (!has(opts.command)) return { items: [] }
+  const command = expand(opts.command)
+  if (!has(command)) return { items: [] }
   const profile = ctx.files['.stackalarm.yaml']
   if (!profile) {
     return { items: [{ key: 'news:profile-missing', section: 'misc', text: ctx.t('profile.missing', { ref: ctx.ref }) }] }
@@ -24,7 +26,7 @@ export async function check(ctx) {
   // stackalarm only gets a token that is meant for it, never the gh token.
   const token = getSecret(opts.githubTokenSecret)
   const env = { GITHUB_TOKEN: token, GH_TOKEN: '' }
-  const r = run(opts.command, ['news', '--profile', profileFile, '--state', work, '--since', opts.since, '--format', 'markdown'], { env, timeout: 300_000 })
+  const r = run(command, ['news', '--profile', profileFile, '--state', work, '--since', opts.since, '--format', 'markdown'], { env, timeout: 300_000 })
   if (r.code !== 0 && r.code !== 2) throw new Error(`stackalarm news failed (${r.code}): ${r.stderr.slice(0, 300)}`)
   const md = r.stdout.trim()
   if (!md || /nothing new/.test(md.split('\n')[0])) return { items: [], pending: fs.existsSync(work) ? [{ from: work, to: kept }] : [] }

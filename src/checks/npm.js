@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { run } from '../exec.js'
-import { atLeast, majorBehind, pool } from '../versions.js'
+import { atLeast, majorBehind, pinnedVersion, pool } from '../versions.js'
 
 // npm: vulnerable production dependencies (npm audit, lockfile only), direct dependencies
 // a major version behind, and end-of-life candidates. Nothing is installed, no script runs.
@@ -14,12 +14,15 @@ export function applies(ctx) {
 
 export function audit(dir, minSeverity) {
   const r = run('npm', ['audit', '--omit=dev', '--package-lock-only', '--json'], { cwd: dir })
+  if (r.code === null) throw new Error('npm is not installed')
   let data
   try {
-    data = JSON.parse(r.stdout || '{}')
+    data = JSON.parse(r.stdout)
   } catch {
     throw new Error(`npm audit returned no JSON: ${r.stderr.slice(0, 300)}`)
   }
+  // An unreachable registry still prints JSON, with an error instead of results.
+  if (data.error) throw new Error(`npm audit: ${data.error.summary || data.error.code || 'failed'}`)
   const out = []
   for (const [pkg, v] of Object.entries(data.vulnerabilities ?? {})) {
     if (!atLeast(v.severity, minSeverity)) continue
@@ -43,7 +46,8 @@ async function latestVersion(name, fetchImpl) {
     headers: { accept: 'application/json' },
     signal: AbortSignal.timeout(15_000),
   })
-  if (!res.ok) return null
+  if (res.status === 404) return null // private or unpublished package: nothing to compare
+  if (!res.ok) throw new Error(`registry ${res.status}`)
   return (await res.json()).version ?? null
 }
 
@@ -65,8 +69,9 @@ export async function check(ctx) {
   }
 
   const direct = directDependencies(pkgJson, lock)
+  let partial = false
   if (opts.majors) {
-    const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => null))
+    const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => { partial = true; return null }))
     direct.forEach((d, i) => {
       if (latest[i] && majorBehind(d.version, latest[i])) {
         items.push({
@@ -79,10 +84,11 @@ export async function check(ctx) {
   }
 
   const eol = direct.map((d) => ({ purl: `pkg:npm/${d.name.replace('@', '%40')}`, version: d.version }))
-  const node = pkgJson.engines?.node ?? ctx.files['.nvmrc'] ?? ctx.files['.node-version']
-  if (node) eol.push({ product: 'nodejs', version: String(node).trim() })
+  // What runs: the pinned .nvmrc / .node-version first, engines only when it pins a version.
+  const node = [ctx.files['.nvmrc'], ctx.files['.node-version'], pkgJson.engines?.node].map(pinnedVersion).find(Boolean)
+  if (node) eol.push({ product: 'nodejs', version: node })
 
-  return { items, eol, fix: opts.fixPullRequest ? () => fix(ctx, dir) : null }
+  return { items, eol, partial, fix: opts.fixPullRequest ? () => fix(ctx, dir) : null }
 }
 
 /** npm audit fix on the lockfile only, in a copy. Returns the changed files and what they solve. */

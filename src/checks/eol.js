@@ -64,9 +64,11 @@ export async function check(ctx, candidates) {
 
   const products = new Map()
   const items = []
+  let partial = false
   for (const { product, version } of wanted.values()) {
     if (!products.has(product)) {
       const res = await ctx.fetch(`${API}/products/${product}/`, { signal: AbortSignal.timeout(20_000) }).catch(() => null)
+      if (!res?.ok && res?.status !== 404) partial = true
       products.set(product, res?.ok ? (await res.json()).result : null)
     }
     const info = products.get(product)
@@ -81,5 +83,5 @@ export async function check(ctx, candidates) {
       text: ctx.t(release.eolFrom ? `eol.${s}` : 'eol.eolNoDate', vars) + (info.links?.html ? ` (${info.links.html})` : ''),
     })
   }
-  return { items: [...new Map(items.map((i) => [i.key, i])).values()] }
+  return { items: [...new Map(items.map((i) => [i.key, i])).values()], partial }
 }

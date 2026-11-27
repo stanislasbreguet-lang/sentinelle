@@ -23,10 +23,11 @@ Les alertes vont dans une issue GitHub par repo (les nouveautés en commentaire)
 Node 20 ou plus, `git`, et [`gh`](https://cli.github.com) connecté pour les issues et les PR.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.0
 sentinelle init --language fr
 sentinelle add ~/code/mon-app --url https://mon-app.example
 sentinelle run mon-app --dry-run    # ce qui serait signalé, rien n'est envoyé
+sentinelle run mon-app --baseline   # facultatif : l'existant devient connu, seules les nouveautés suivantes alertent
 sentinelle schedule install         # launchd sur macOS, systemd ou cron sous Linux
 sentinelle doctor
 ```

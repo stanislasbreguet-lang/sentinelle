@@ -11,7 +11,9 @@ const CLI = fileURLToPath(new URL('../../bin/sentinelle.js', import.meta.url))
 
 function jobs(config) {
   const [hour, minute] = String(config.schedule.daily || '08:37').split(':').map(Number)
-  const env = { PATH: process.env.PATH, ...(process.env.SENTINELLE_CONFIG ? { SENTINELLE_CONFIG: process.env.SENTINELLE_CONFIG } : {}) }
+  // PATH so npm, gh and composer resolve; the session bus so secret-tool and notify-send work on Linux.
+  const keep = ['SENTINELLE_CONFIG', 'SENTINELLE_STATE', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR']
+  const env = { PATH: process.env.PATH, ...Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) }
   return [
     { id: 'daily', args: ['run'], hour, minute },
     { id: 'errors', args: ['run', '--errors'], every: Number(config.schedule.errorsEveryMinutes) || 60 },
@@ -20,7 +22,7 @@ function jobs(config) {
 
 function guardInstall() {
   if (CLI.includes(`${path.sep}_npx${path.sep}`)) {
-    throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g github:stanislasbreguet-lang/sentinelle')
+    throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.0')
   }
 }
 
@@ -52,6 +54,8 @@ const agentsDir = () => path.join(home(), 'Library', 'LaunchAgents')
 const unitsDir = () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), '.config'), 'systemd', 'user')
 const hasSystemd = () => run('systemctl', ['--user', 'show-environment']).code === 0
 const CRON_MARK = '# sentinelle'
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
+const sdq = (s) => `"${String(s).replace(/["\\]/g, '\\$&')}"`
 
 export function install(config, logDir) {
   guardInstall()
@@ -71,8 +75,8 @@ export function install(config, logDir) {
   if (process.platform === 'linux' && hasSystemd()) {
     fs.mkdirSync(unitsDir(), { recursive: true })
     for (const job of jobs(config)) {
-      const env = Object.entries(job.env).map(([k, v]) => `Environment="${k}=${v}"`).join('\n')
-      fs.writeFileSync(path.join(unitsDir(), `sentinelle-${job.id}.service`), `[Unit]\nDescription=sentinelle ${job.id}\n\n[Service]\nType=oneshot\nNice=10\n${env}\nExecStart=${process.execPath} ${CLI} ${job.args.join(' ')}\n`)
+      const env = Object.entries(job.env).map(([k, v]) => `Environment=${sdq(`${k}=${v}`)}`).join('\n')
+      fs.writeFileSync(path.join(unitsDir(), `sentinelle-${job.id}.service`), `[Unit]\nDescription=sentinelle ${job.id}\n\n[Service]\nType=oneshot\nNice=10\n${env}\nExecStart=${sdq(process.execPath)} ${sdq(CLI)} ${job.args.join(' ')}\n`)
       const timer = job.every ? `OnBootSec=5min\nOnUnitActiveSec=${job.every}min` : `OnCalendar=*-*-* ${String(job.hour).padStart(2, '0')}:${String(job.minute).padStart(2, '0')}\nPersistent=true`
       fs.writeFileSync(path.join(unitsDir(), `sentinelle-${job.id}.timer`), `[Unit]\nDescription=sentinelle ${job.id}\n\n[Timer]\n${timer}\n\n[Install]\nWantedBy=timers.target\n`)
     }
@@ -83,9 +87,9 @@ export function install(config, logDir) {
   if (process.platform === 'linux') {
     const current = run('crontab', ['-l']).stdout.split('\n').filter((l) => !l.includes(CRON_MARK))
     const lines = jobs(config).map((j) => {
-      const when = j.every ? `*/${Math.min(j.every, 59)} * * * *` : `${j.minute} ${j.hour} * * *`
-      const env = Object.entries(j.env).map(([k, v]) => `${k}='${v}'`).join(' ')
-      return `${when} ${env} ${process.execPath} ${CLI} ${j.args.join(' ')} >> ${path.join(logDir, `${j.id}.log`)} 2>&1 ${CRON_MARK}`
+      const when = !j.every ? `${j.minute} ${j.hour} * * *` : j.every >= 60 ? `0 */${Math.max(1, Math.round(j.every / 60))} * * *` : `*/${j.every} * * * *`
+      const env = Object.entries(j.env).map(([k, v]) => `${k}=${shq(v)}`).join(' ')
+      return `${when} ${env} ${shq(process.execPath)} ${shq(CLI)} ${j.args.join(' ')} >> ${shq(path.join(logDir, `${j.id}.log`))} 2>&1 ${CRON_MARK}`
     })
     const r = run('crontab', ['-'], { input: [...current.filter(Boolean), ...lines].join('\n') + '\n' })
     if (r.code !== 0) throw new Error(`crontab: ${r.stderr}`)

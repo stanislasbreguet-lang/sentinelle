@@ -25,10 +25,11 @@ Alerts go to a GitHub issue per repository (new items as comments), a desktop no
 Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.0
 sentinelle init
 sentinelle add ~/code/my-app --url https://my-app.example
 sentinelle run my-app --dry-run     # what would be reported, nothing sent
+sentinelle run my-app --baseline    # optional: record what exists today as known, alert only on what comes next
 sentinelle schedule install         # launchd on macOS, systemd or cron on Linux
 sentinelle doctor
 ```
