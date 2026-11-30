@@ -2,11 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { refusal, save } from '../config.js'
 import { contract, expand } from '../paths.js'
-import { defaultBranch, remoteRepo } from '../git.js'
+import { defaultBranch, isRepo, remoteRepo } from '../git.js'
 
 export function add(config, dirArg, { url, name, branch, errors = false } = {}) {
   const dir = path.resolve(expand(dirArg))
-  if (!fs.existsSync(path.join(dir, '.git'))) throw new Error(`${dir} is not a git repository`)
+  if (!fs.existsSync(dir)) throw new Error(`${dir} does not exist`)
+  if (!isRepo(dir)) throw new Error(`${dir} is not in a git repository`)
   const projectName = name || path.basename(dir)
   if (!/^[\w.-]+$/.test(projectName)) throw new Error(`"${projectName}" cannot be a project name (letters, digits, . _ -): pass --name <name>`)
   const why = refusal(config, dir, projectName)

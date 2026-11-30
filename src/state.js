@@ -26,6 +26,22 @@ export class State {
     fs.writeFileSync(f, [...new Set(keys)].sort().join('\n') + (keys.length ? '\n' : ''))
   }
 
+  /** { check: first failure time } of the checks currently failing (see health.js). */
+  failures(project) {
+    const f = path.join(this.projectDir(project), 'failures.json')
+    try {
+      return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  setFailures(project, failures) {
+    const f = path.join(this.projectDir(project), 'failures.json')
+    if (Object.keys(failures).length) fs.writeFileSync(f, JSON.stringify(failures) + '\n')
+    else fs.rmSync(f, { force: true })
+  }
+
   file(project, name) {
     return path.join(this.projectDir(project), name)
   }

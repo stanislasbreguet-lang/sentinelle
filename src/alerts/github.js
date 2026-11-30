@@ -10,6 +10,17 @@ import { repoVisibility } from '../git.js'
 // Advisory titles and news are third-party text: an @name in them must not notify anyone.
 export const noMentions = (s) => s.replace(/(^|[^\w`])@(?=[A-Za-z0-9])/g, '$1@\u200b')
 
+// GitHub refuses a body over 65,536 characters; keep a margin.
+export const BODY_LIMIT = 60_000
+
+/** The body, cut at a line boundary under `max` characters and followed by `more` when too long. */
+export function fitBody(body, max, more) {
+  if (body.length <= max) return body
+  const room = max - more.length - 1
+  const cut = body.slice(0, room)
+  return `${cut.slice(0, Math.max(cut.lastIndexOf('\n'), 0))}\n${more}`
+}
+
 export function allowed(repo, allowPublic) {
   const v = repoVisibility(repo)
   if (!v) return { ok: false, reason: `cannot read ${repo} with gh` }
@@ -21,11 +32,11 @@ function ensureLabel(repo, label) {
   run('gh', ['label', 'create', label, '-R', repo, '--color', 'B60205', '--description', 'Reported by sentinelle'])
 }
 
-export function publish({ repo, label, title, body, allowPublic, tmp }) {
+export function publish({ repo, label, title, body, allowPublic, tmp, more = '…' }) {
   const gate = allowed(repo, allowPublic)
   if (!gate.ok) return gate
   const bodyFile = path.join(tmp, 'issue.md')
-  fs.writeFileSync(bodyFile, noMentions(body))
+  fs.writeFileSync(bodyFile, fitBody(noMentions(body), BODY_LIMIT, more))
   const open = run('gh', ['issue', 'list', '-R', repo, '--label', label, '--state', 'open', '--json', 'number', '--jq', '.[0].number // empty'])
   const number = open.stdout.trim()
   const r = number

@@ -50,6 +50,24 @@ const phpApp = project('phpapp', (dir) => {
   sh('composer', ['update', '--lock', '--no-install', '--no-interaction', '-q'], dir)
 })
 
+// pnpm: not audited by sentinelle, must say so; Node end of life still checked.
+const pnpmApp = project('pnpmapp', (dir) => {
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'pnpmapp', private: true, dependencies: { 'd3-color': '3.0.1' } }))
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+  fs.writeFileSync(path.join(dir, '.nvmrc'), '16\n')
+})
+
+// npm workspaces, watched from a subfolder of the repository: the vulnerable dependency lives in a workspace.
+const mono = project('mono', (dir) => {
+  const web = path.join(dir, 'apps', 'web')
+  fs.mkdirSync(path.join(web, 'packages', 'a'), { recursive: true })
+  fs.writeFileSync(path.join(web, 'package.json'), JSON.stringify({ name: 'web', private: true, workspaces: ['packages/*'] }))
+  fs.writeFileSync(path.join(web, 'packages', 'a', 'package.json'), JSON.stringify({ name: 'a', version: '1.0.0', dependencies: { 'd3-color': '3.0.1' } }))
+  sh('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], web)
+  const a = path.join(web, 'packages', 'a', 'package.json')
+  fs.writeFileSync(a, JSON.stringify({ name: 'a', version: '1.0.0', dependencies: { 'd3-color': '^3.0.1' } }))
+})
+
 // Fake gh: logs every call and every body it is given, answers like a private repo.
 const bin = path.join(T, 'bin')
 fs.mkdirSync(bin)
@@ -74,6 +92,8 @@ fs.writeFileSync(configFile, JSON.stringify({
   projects: [
     { name: 'npmapp', path: npmApp.dir, repo: 'me/npmapp', branch: 'main' },
     { name: 'phpapp', path: phpApp.dir, repo: 'me/phpapp', branch: 'main' },
+    { name: 'pnpmapp', path: pnpmApp.dir, repo: 'me/pnpmapp', branch: 'main' },
+    { name: 'mono', path: path.join(mono.dir, 'apps', 'web'), repo: 'me/mono', branch: 'main' },
   ],
 }))
 const env = { ...process.env, GH_ALL: path.join(T, 'gh-all.log'), PATH: `${bin}:${process.env.PATH}`, SENTINELLE_CONFIG: configFile, SENTINELLE_STATE: path.join(T, 'state') }
@@ -91,7 +111,10 @@ try {
   check('chalk one major behind', /chalk: 4\.\d+\.\d+ locked, \d+\.\d+\.\d+ released/.test(out))
   check('Node.js 18 end of life (from .nvmrc)', /Node\.js 18: end of life since/.test(out))
   check('PHP 8.0 end of life (from composer.json)', /PHP 8\.0: end of life since/.test(out))
-  check('fix announced for both projects', (out.match(/\(dry run\) sentinelle\/fix-(npm|composer)/g) ?? []).length === 2)
+  check('fix announced for the three projects', (out.match(/\(dry run\) sentinelle\/fix-(npm|composer)/g) ?? []).length === 3)
+  check('pnpm: says it is not audited', /pnpmapp: pnpm-lock\.yaml/.test(out))
+  check('pnpm: Node.js 16 end of life still checked', /pnpmapp[\s\S]*Node\.js 16: end of life since/.test(out))
+  check('workspace vulnerability reported in the monorepo', /== mono[\s\S]*d3-color \(high\)/.test(out))
   check('no gh write', !/create|comment/.test(ghCalls()))
   check('no branch pushed', !branches(npmApp.origin).includes('sentinelle/') && !branches(phpApp.origin).includes('sentinelle/'))
 
@@ -105,8 +128,11 @@ try {
   check(`composer fix branch locks psr7 >= 2.4.5 (${psr7})`, /^2\.(4\.([5-9]|\d\d)|[5-9]|\d\d)/.test(psr7))
   check('the fix only touches lockfiles', sh('git', ['diff', '--name-only', 'main', 'sentinelle/fix-composer'], phpApp.origin).trim() === 'composer.lock')
   check('working copies untouched', sh('git', ['status', '--porcelain'], npmApp.dir) === '' && sh('git', ['branch', '--show-current'], npmApp.dir).trim() === 'main')
-  check('two fix pull requests opened', (ghCalls().match(/^pr create/gm) ?? []).length === 2)
-  check('two issues opened', (ghCalls().match(/^issue create/gm) ?? []).length === 2)
+  const monoLock = JSON.parse(sh('git', ['show', 'sentinelle/fix-npm:apps/web/package-lock.json'], mono.origin))
+  check('monorepo fix keeps the workspaces and locks d3-color 3.1+', Boolean(monoLock.packages['packages/a']) && monoLock.packages['node_modules/d3-color'].version.startsWith('3.1'))
+  check('monorepo fix only touches the lockfile', sh('git', ['diff', '--name-only', 'main', 'sentinelle/fix-npm'], mono.origin).trim() === 'apps/web/package-lock.json')
+  check('three fix pull requests opened', (ghCalls().match(/^pr create/gm) ?? []).length === 3)
+  check('four issues opened', (ghCalls().match(/^issue create/gm) ?? []).length === 4)
   check('the issue links the fix pull request', fs.readFileSync(`${ghLog}.bodies`, 'utf8').includes('Fix pull request: https://example.invalid/pull/2'))
 
   console.log('3. second run: nothing new')

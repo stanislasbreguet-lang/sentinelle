@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { home } from '../paths.js'
@@ -11,8 +12,10 @@ const CLI = fileURLToPath(new URL('../../bin/sentinelle.js', import.meta.url))
 
 function jobs(config) {
   const [hour, minute] = String(config.schedule.daily || '08:37').split(':').map(Number)
-  // PATH so npm, gh and composer resolve; the session bus so secret-tool and notify-send work on Linux.
-  const keep = ['SENTINELLE_CONFIG', 'SENTINELLE_STATE', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR']
+  // PATH so npm, gh and composer resolve; the session bus so secret-tool and notify-send work on Linux;
+  // the SSH agent so git can fetch over SSH. Secrets are never copied here: the jobs read the
+  // keychain or the secrets file (see secrets.js).
+  const keep = ['SENTINELLE_CONFIG', 'SENTINELLE_STATE', 'SENTINELLE_SECRETS_FILE', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK']
   const env = { PATH: process.env.PATH, ...Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) }
   return [
     { id: 'daily', args: ['run'], hour, minute },
@@ -22,7 +25,7 @@ function jobs(config) {
 
 function guardInstall() {
   if (CLI.includes(`${path.sep}_npx${path.sep}`)) {
-    throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.2')
+    throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0')
   }
 }
 
@@ -55,7 +58,21 @@ const unitsDir = () => path.join(process.env.XDG_CONFIG_HOME || path.join(home()
 const hasSystemd = () => run('systemctl', ['--user', 'show-environment']).code === 0
 const CRON_MARK = '# sentinelle'
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
-const sdq = (s) => `"${String(s).replace(/["\\]/g, '\\$&')}"`
+// systemd expands %x specifiers in unit files: a literal % is %%.
+const sdq = (s) => `"${String(s).replace(/["\\]/g, '\\$&').replace(/%/g, '%%')}"`
+
+export function systemdService(job, node = process.execPath, cli = CLI) {
+  const env = Object.entries(job.env).map(([k, v]) => `Environment=${sdq(`${k}=${v}`)}`).join('\n')
+  return `[Unit]\nDescription=sentinelle ${job.id}\n\n[Service]\nType=oneshot\nNice=10\n${env}\nExecStart=${sdq(node)} ${sdq(cli)} ${job.args.join(' ')}\n`
+}
+
+// cron reads an unescaped % as a newline.
+export function cronLine(job, logDir, node = process.execPath, cli = CLI) {
+  const q = (s) => shq(s).replace(/%/g, '\\%')
+  const when = !job.every ? `${job.minute} ${job.hour} * * *` : job.every >= 60 ? `0 */${Math.max(1, Math.round(job.every / 60))} * * *` : `*/${job.every} * * * *`
+  const env = Object.entries(job.env).map(([k, v]) => `${k}=${q(v)}`).join(' ')
+  return `${when} ${env} ${q(node)} ${q(cli)} ${job.args.join(' ')} >> ${q(path.join(logDir, `${job.id}.log`))} 2>&1 ${CRON_MARK}`
+}
 
 export function install(config, logDir) {
   guardInstall()
@@ -75,22 +92,20 @@ export function install(config, logDir) {
   if (process.platform === 'linux' && hasSystemd()) {
     fs.mkdirSync(unitsDir(), { recursive: true })
     for (const job of jobs(config)) {
-      const env = Object.entries(job.env).map(([k, v]) => `Environment=${sdq(`${k}=${v}`)}`).join('\n')
-      fs.writeFileSync(path.join(unitsDir(), `sentinelle-${job.id}.service`), `[Unit]\nDescription=sentinelle ${job.id}\n\n[Service]\nType=oneshot\nNice=10\n${env}\nExecStart=${sdq(process.execPath)} ${sdq(CLI)} ${job.args.join(' ')}\n`)
+      fs.writeFileSync(path.join(unitsDir(), `sentinelle-${job.id}.service`), systemdService(job))
       const timer = job.every ? `OnBootSec=5min\nOnUnitActiveSec=${job.every}min` : `OnCalendar=*-*-* ${String(job.hour).padStart(2, '0')}:${String(job.minute).padStart(2, '0')}\nPersistent=true`
       fs.writeFileSync(path.join(unitsDir(), `sentinelle-${job.id}.timer`), `[Unit]\nDescription=sentinelle ${job.id}\n\n[Timer]\n${timer}\n\n[Install]\nWantedBy=timers.target\n`)
     }
     run('systemctl', ['--user', 'daemon-reload'])
     for (const job of jobs(config)) run('systemctl', ['--user', 'enable', '--now', `sentinelle-${job.id}.timer`])
-    return 'systemd'
+    // Without lingering, user timers stop when the user logs out.
+    const user = process.env.USER || os.userInfo().username
+    const linger = run('loginctl', ['show-user', user, '-p', 'Linger', '--value']).stdout.trim()
+    return linger === 'yes' ? 'systemd' : `systemd (they stop when you log out; to keep them: loginctl enable-linger ${user})`
   }
   if (process.platform === 'linux') {
     const current = run('crontab', ['-l']).stdout.split('\n').filter((l) => !l.includes(CRON_MARK))
-    const lines = jobs(config).map((j) => {
-      const when = !j.every ? `${j.minute} ${j.hour} * * *` : j.every >= 60 ? `0 */${Math.max(1, Math.round(j.every / 60))} * * *` : `*/${j.every} * * * *`
-      const env = Object.entries(j.env).map(([k, v]) => `${k}=${shq(v)}`).join(' ')
-      return `${when} ${env} ${shq(process.execPath)} ${shq(CLI)} ${j.args.join(' ')} >> ${shq(path.join(logDir, `${j.id}.log`))} 2>&1 ${CRON_MARK}`
-    })
+    const lines = jobs(config).map((j) => cronLine(j, logDir))
     const r = run('crontab', ['-'], { input: [...current.filter(Boolean), ...lines].join('\n') + '\n' })
     if (r.code !== 0) throw new Error(`crontab: ${r.stderr}`)
     return 'cron'
@@ -119,7 +134,11 @@ export function status(config) {
   if (process.platform === 'darwin') {
     return jobs(config).map((j) => {
       const r = run('launchctl', ['print', `gui/${process.getuid?.()}/${label(config, j.id)}`])
-      return `${label(config, j.id)}: ${r.code === 0 ? (r.stdout.match(/last exit code = (.*)/)?.[0] ?? 'installed') : 'not installed'}`
+      if (r.code !== 0) return `${label(config, j.id)}: not installed`
+      // The job runs the node it was installed with: a version manager may have removed it since.
+      const program = r.stdout.match(/program = (.*)/)?.[1]?.trim()
+      if (program && !fs.existsSync(program)) return `✗ ${label(config, j.id)}: ${program} no longer exists → sentinelle schedule install`
+      return `${label(config, j.id)}: ${r.stdout.match(/last exit code = (.*)/)?.[0] ?? 'installed'}`
     })
   }
   if (process.platform === 'linux' && hasSystemd()) return [run('systemctl', ['--user', 'list-timers', 'sentinelle-*', '--no-pager']).stdout.trim()]

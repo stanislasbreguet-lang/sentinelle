@@ -6,7 +6,7 @@
 // A never-seen error goes out at once on Telegram (TELEGRAM_TOKEN, TELEGRAM_CHAT), MAX_ALERTS_PER_HOUR at most.
 // On the free plan an exceeded quota blocks the Worker: it cannot cost anything.
 
-import { LIMITS, alertText, cleanReport, fingerprint, safeEqual, words } from './logic.js'
+import { EVICT_AFTER, LIMITS, admission, alertText, cleanReport, fingerprint, safeEqual, words } from './logic.js'
 
 const empty = (status, headers = {}) => new Response(null, { status, headers })
 
@@ -111,7 +111,14 @@ async function store(env, ctx, project, e) {
   const { n, browser } = await env.DB.prepare(
     "SELECT COUNT(*) AS n, SUM(type != 'server') AS browser FROM errors WHERE project = ?",
   ).bind(project).first()
-  if (n >= LIMITS.perProject || (e.type !== 'server' && (browser ?? 0) >= LIMITS.browserShare)) return
+  const decision = admission({ n, browser: browser ?? 0 }, e.type)
+  if (decision === 'refuse') return
+  if (decision === 'evict-browser') {
+    const evicted = await env.DB.prepare(
+      "DELETE FROM errors WHERE rowid = (SELECT rowid FROM errors WHERE project = ? AND type != 'server' AND last_seen < ? ORDER BY last_seen ASC LIMIT 1)",
+    ).bind(project, now - EVICT_AFTER).run()
+    if (!evicted.meta.changes) return // only recent errors: keep them, drop the new one
+  }
   const inserted = await env.DB.prepare(
     'INSERT OR IGNORE INTO errors (project, fingerprint, type, message, stack, page, release, first_seen, last_seen, count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)',
   ).bind(project, id, e.type, e.message, e.stack, e.page, e.release, now, now).run()

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { alertText, withoutLinks, cleanReport, fingerprint, normalizeMessage, safeEqual, topFrame } from '../src/logic.js'
+import { admission, LIMITS, alertText, withoutLinks, cleanReport, fingerprint, normalizeMessage, safeEqual, topFrame } from '../src/logic.js'
 
 test('cleanReport keeps the path without query or fragment', () => {
   const e = cleanReport({ message: 'boom', stack: 'x', page: '/game/42?token=secret#a', release: 'abc123' })
@@ -70,4 +70,15 @@ test('alert text carries no link from the visitor', () => {
 test('alertText: no visitor link in the page or the stack line either', () => {
   const e = { type: 'error', message: 'x', page: '/ login at evil-site.com', stack: 'at f (https://evil.example/a.js:1:1)', release: '' }
   assert.doesNotMatch(alertText('shop', e), /evil/)
+})
+
+test('admission: a full share evicts an old browser error instead of refusing the new one', () => {
+  const { perProject: max, browserShare: share } = LIMITS
+  assert.equal(admission({ n: 0, browser: 0 }, 'error'), 'insert')
+  assert.equal(admission({ n: share, browser: share }, 'error'), 'evict-browser')
+  assert.equal(admission({ n: max, browser: share }, 'server'), 'evict-browser')
+  assert.equal(admission({ n: max - 1, browser: share }, 'server'), 'insert')
+  // Only server errors left: nothing a browser may evict, and a server error is not dropped for another.
+  assert.equal(admission({ n: max, browser: 0 }, 'server'), 'refuse')
+  assert.equal(admission({ n: max, browser: 0 }, 'error'), 'refuse')
 })
