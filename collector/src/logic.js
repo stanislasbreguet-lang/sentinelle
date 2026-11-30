@@ -6,6 +6,20 @@
 export const LIMITS = { body: 8192, message: 300, stack: 2000, page: 200, release: 40, perProject: 500, browserShare: 400 }
 const TYPES = ['error', 'rejection', 'server']
 
+/**
+ * What to do with a never-seen error, given what the project holds ({ n, browser }).
+ * A full share evicts the least recently seen browser error rather than refusing, but only one
+ * not seen for EVICT_AFTER (already fetched by `sentinelle run`): forged browser reports can
+ * neither lock real errors out for good nor push out one nobody has seen yet. Server errors are never evicted.
+ */
+export const EVICT_AFTER = 24 * 3600e3
+
+export function admission({ n, browser }, type) {
+  const fits = n < LIMITS.perProject && (type === 'server' || browser < LIMITS.browserShare)
+  if (fits) return 'insert'
+  return browser > 0 ? 'evict-browser' : 'refuse'
+}
+
 // Errors that do not come from the app: browser extensions, opaque third-party scripts, known noise.
 const NOISE = [/^Script error\.?$/i, /ResizeObserver loop/i, /(chrome|moz|safari(-web)?)-extension:/i]
 

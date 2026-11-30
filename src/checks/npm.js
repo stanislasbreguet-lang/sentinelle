@@ -12,6 +12,31 @@ export function applies(ctx) {
   return Boolean(ctx.files['package.json'] && ctx.files['package-lock.json'])
 }
 
+// Lockfiles of the package managers sentinelle does not audit.
+const OTHER_LOCKFILES = ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']
+
+/** The other package manager's lockfile a project uses instead of package-lock.json, or null. */
+export function unsupportedLockfile(files) {
+  if (!files['package.json'] || files['package-lock.json']) return null
+  return OTHER_LOCKFILES.find((f) => files[f]) ?? null
+}
+
+/** The Node version that runs: the pinned .nvmrc / .node-version first, engines only when it pins a version. */
+export function nodeRuntime(files) {
+  let engines
+  try {
+    engines = JSON.parse(files['package.json'] ?? '{}').engines?.node
+  } catch { /* unreadable package.json: no engines */ }
+  const node = [files['.nvmrc'], files['.node-version'], engines].map(pinnedVersion).find(Boolean)
+  return node ? { product: 'nodejs', version: node } : null
+}
+
+/** Folders of the npm workspaces, as the lockfile lists them ("packages/a"). */
+export function workspaceDirs(lock) {
+  // A file: link outside the project ("../shared") is not a workspace, and must never be written outside the work folder.
+  return Object.keys(lock.packages ?? {}).filter((k) => k && !k.startsWith('node_modules/') && !k.includes('/node_modules/') && !k.startsWith('/') && !k.split('/').includes('..'))
+}
+
 export function audit(dir, minSeverity) {
   const r = run('npm', ['audit', '--omit=dev', '--package-lock-only', '--json'], { cwd: dir })
   if (r.code === null) throw new Error('npm is not installed')
@@ -34,11 +59,16 @@ export function audit(dir, minSeverity) {
   return out
 }
 
-function directDependencies(pkgJson, lock) {
-  const names = Object.keys({ ...(pkgJson.dependencies ?? {}), ...(pkgJson.devDependencies ?? {}) })
-  return names
-    .map((name) => ({ name, version: lock.packages?.[`node_modules/${name}`]?.version }))
-    .filter((d) => d.version)
+/** Direct dependencies of the root and of each workspace ({ '': pkgJson, 'packages/a': … }), with their locked version. */
+function directDependencies(manifests, lock) {
+  const out = new Map()
+  for (const [dir, pkg] of Object.entries(manifests)) {
+    for (const name of Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) })) {
+      const version = (dir && lock.packages?.[`${dir}/node_modules/${name}`]?.version) || lock.packages?.[`node_modules/${name}`]?.version
+      if (version && !out.has(`${name}@${version}`)) out.set(`${name}@${version}`, { name, version })
+    }
+  }
+  return [...out.values()]
 }
 
 async function latestVersion(name, fetchImpl) {
@@ -59,6 +89,18 @@ export async function check(ctx) {
   const pkgJson = JSON.parse(ctx.files['package.json'])
   const lock = JSON.parse(ctx.files['package-lock.json'])
   const items = []
+  let partial = false
+
+  // npm workspaces: npm audit only sees a workspace's dependencies with its package.json next to the lockfile.
+  const manifests = { '': pkgJson }
+  for (const ws of workspaceDirs(lock)) {
+    const raw = ctx.read(`${ws}/package.json`)
+    if (raw === null) { partial = true; continue }
+    fs.mkdirSync(path.join(dir, ws), { recursive: true })
+    fs.writeFileSync(path.join(dir, ws, 'package.json'), raw)
+    try { manifests[ws] = JSON.parse(raw) } catch { partial = true }
+  }
+  if (partial) ctx.warn('npm: a workspace package.json could not be read; no fix pull request this time')
 
   for (const a of audit(dir, opts.minSeverity)) {
     items.push({
@@ -68,8 +110,8 @@ export async function check(ctx) {
     })
   }
 
-  const direct = directDependencies(pkgJson, lock)
-  let partial = false
+  const direct = directDependencies(manifests, lock)
+  const canFix = !partial
   if (opts.majors) {
     const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => { partial = true; return null }))
     direct.forEach((d, i) => {
@@ -84,11 +126,7 @@ export async function check(ctx) {
   }
 
   const eol = direct.map((d) => ({ purl: `pkg:npm/${d.name.replace('@', '%40')}`, version: d.version }))
-  // What runs: the pinned .nvmrc / .node-version first, engines only when it pins a version.
-  const node = [ctx.files['.nvmrc'], ctx.files['.node-version'], pkgJson.engines?.node].map(pinnedVersion).find(Boolean)
-  if (node) eol.push({ product: 'nodejs', version: node })
-
-  return { items, eol, partial, fix: opts.fixPullRequest ? () => fix(ctx, dir) : null }
+  return { items, eol, partial, fix: opts.fixPullRequest && canFix ? () => fix(ctx, dir) : null }
 }
 
 /** npm audit fix on the lockfile only, in a copy. Returns the changed files and what they solve. */
@@ -105,7 +143,7 @@ function fix(ctx, dir) {
   const after = new Set(audit(fixDir, 'info').map((a) => a.url))
   const solved = audit(dir, 'info').filter((a) => !after.has(a.url))
   if (!solved.length) return null
-  const versions = (l) => Object.entries(JSON.parse(l).packages ?? {}).filter(([k]) => k).map(([k, v]) => `${k.replace(/^.*node_modules\//, '')}@${v.version}`)
+  const versions = (l) => Object.entries(JSON.parse(l).packages ?? {}).filter(([k]) => k.includes('node_modules/')).map(([k, v]) => `${k.replace(/^.*node_modules\//, '')}@${v.version}`)
   const old = new Set(versions(ctx.files['package-lock.json']))
   const bumped = [...new Set(versions(changed['package-lock.json'] ?? ctx.files['package-lock.json']).filter((x) => !old.has(x)))]
   return {

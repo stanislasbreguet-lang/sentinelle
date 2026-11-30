@@ -10,7 +10,7 @@ Gratuit à faire tourner : uniquement des offres gratuites (Cloudflare Workers, 
 
 | Contrôle | Source | Quand |
 |---|---|---|
-| Dépendances vulnérables | `npm audit`, `composer audit` sur le lockfile de la branche déployée | chaque jour |
+| Dépendances vulnérables | `npm audit`, `composer audit` sur le lockfile de la branche déployée (workspaces npm compris) | chaque jour |
 | PR de correctif | `npm audit fix` / `composer update`, lockfile seul, dans vos plages de versions | chaque jour, quand une nouvelle faille a un correctif compatible |
 | Fins de vie | [endoflife.date](https://endoflife.date), relié automatiquement à vos dépendances (Next.js, React, Laravel, Symfony…) et runtimes (Node depuis `engines` ou `.nvmrc`, PHP depuis `composer.json`) | chaque jour |
 | Versions majeures en retard | registre npm, Packagist (dépendances directes) | chaque jour |
@@ -25,7 +25,7 @@ Les alertes vont dans une issue GitHub par repo (les nouveautés en commentaire)
 Node 20 ou plus, `git`, et [`gh`](https://cli.github.com) connecté pour les issues et les PR.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.2
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0
 sentinelle init --language fr
 sentinelle add ~/code/mon-app --url https://mon-app.example
 sentinelle run mon-app --dry-run    # ce qui serait signalé, rien n'est envoyé
@@ -35,6 +35,12 @@ sentinelle doctor
 ```
 
 Pas de machine allumée tous les jours ? Voir [templates/github-actions.yml](templates/github-actions.yml).
+
+**Pris en charge** : macOS et Linux (Windows : dans WSL, ou avec le template GitHub Actions). Projets npm et Composer ; avec pnpm, yarn ou bun, seule la fin de vie de Node (et de la `stack` déclarée) est vérifiée, et chaque passe le rappelle. Un monorepo : ajouter le dossier de l'app (`sentinelle add ~/code/repo/apps/web`).
+
+**Linux** : les timers systemd utilisateur s'arrêtent à la déconnexion, sauf après `loginctl enable-linger $USER` ; `schedule install` le rappelle.
+
+**Mettre à jour** : `npm i -g github:stanislasbreguet-lang/sentinelle#<tag>`, puis `sentinelle run --dry-run`. Il doit répondre « nothing new » pour chaque projet ; si une nouvelle version signale quelque chose qu'elle ne voyait pas avant et qu'on veut l'ignorer, lancer une fois `sentinelle run --baseline`. Puis relancer `sentinelle schedule install` (il enregistre le node utilisé).
 
 ## Configuration
 
@@ -62,9 +68,9 @@ Un fichier par utilisateur, la seule liste des projets surveillés : `~/.config/
 - Les issues ne vont que dans des repos **privés**, sauf `alerts.github.publicRepos: true` : une liste de failles non corrigées se garde privée.
 - Webhook : `"alerts": { "webhook": { "enabled": true, "url": "https://…" } }` envoie `{ project, text, content, url, items }` en JSON (`content` pour Discord, `text` pour Slack et ntfy).
 
-**Secrets** : jamais dans la configuration, seulement leur nom. Ils sont lus dans les variables `SENTINELLE_SECRET_<NOM>`, sinon dans le Trousseau macOS ou `secret-tool` (Linux).
+**Secrets** : jamais dans la configuration, seulement leur nom. Ils sont lus dans les variables `SENTINELLE_SECRET_<NOM>`, sinon dans le Trousseau macOS ou `secret-tool` (Linux), sinon dans `~/.config/sentinelle/secrets.env` (lignes `nom=valeur`, `chmod 600`, `SENTINELLE_SECRETS_FILE` pour le déplacer). Ce fichier sert aux machines sans trousseau (serveur, WSL) : les tâches planifiées ne voient pas les variables du shell, et sentinelle y écrit quand aucun trousseau n'est disponible.
 
-**État** (ce qui a déjà été signalé) : `~/.local/state/sentinelle`. Un contrôle qui échoue garde son état, une alerte qui ne part pas aussi : rien n'est perdu, tout est retenté à la passe suivante.
+**État** (ce qui a déjà été signalé) : `~/.local/state/sentinelle`. Un contrôle qui échoue garde son état, une alerte qui ne part pas aussi : rien n'est perdu, tout est retenté à la passe suivante. Un contrôle qui échoue depuis plus de 48 heures (`git fetch`, `npm audit`, endoflife.date, stackalarm, collecteur) devient lui-même une alerte.
 
 ## Erreurs en production
 
@@ -79,9 +85,9 @@ sentinelle collector deploy    # wrangler doit être connecté
 Puis copier deux fichiers dans l'app :
 
 - [`collector/client.js`](collector/client.js) pour les erreurs du navigateur : `watchErrors({ url: '<collecteur>/report', release })` une fois au démarrage, en production seulement (Next.js : `instrumentation-client.ts`).
-- [`collector/server.js`](collector/server.js) pour les erreurs serveur : `reportServerError({ url: '<collecteur>/report/server', token, project, release }, err, route)` (Next.js : `onRequestError` dans `instrumentation.ts` ; Worker Cloudflare : par un service binding, car un Worker ne peut pas appeler un autre `*.workers.dev` du même compte). `token` est le jeton d'écriture que `collector deploy` a rangé dans le trousseau : `security find-generic-password -s sentinelle-collector-write -w` (macOS) ou `secret-tool lookup sentinelle sentinelle-collector-write` (Linux), à mettre dans une variable d'environnement côté serveur seulement.
+- [`collector/server.js`](collector/server.js) pour les erreurs serveur : `reportServerError({ url: '<collecteur>/report/server', token, project, release }, err, route)` (Next.js : `onRequestError` dans `instrumentation.ts` ; Worker Cloudflare : par un service binding, car un Worker ne peut pas appeler un autre `*.workers.dev` du même compte). `token` est le jeton d'écriture que `collector deploy` a rangé dans le trousseau : `security find-generic-password -s sentinelle-collector-write -w` (macOS) ou `secret-tool lookup sentinelle sentinelle-collector-write` (Linux), ou dans `secrets.env`, à mettre dans une variable d'environnement côté serveur seulement.
 
-Ce que garde le collecteur : message, pile, chemin de la page (sans paramètres), version, nombre d'occurrences. Ni IP, ni cookie, rien de la personne. Les occurrences d'un même bug sont regroupées d'un build à l'autre. Il n'accepte les rapports du navigateur que depuis les origines de vos projets, limite le débit par IP, plafonne chaque projet à 500 erreurs distinctes et oublie celles qui n'ont pas été revues depuis 90 jours. Une erreur jamais vue envoie un message Telegram : au plus 10 par heure pour le navigateur et 30 pour le serveur.
+Ce que garde le collecteur : message, pile, chemin de la page (sans paramètres), version, nombre d'occurrences. Ni IP, ni cookie, rien de la personne. Les occurrences d'un même bug sont regroupées d'un build à l'autre. Il n'accepte les rapports du navigateur que depuis les origines de vos projets (et leur jumelle en `www.`), limite le débit par IP, plafonne chaque projet à 500 erreurs distinctes et oublie celles qui n'ont pas été revues depuis 90 jours. L'en-tête `Origin` se falsifie hors d'un navigateur : les erreurs navigateur sont donc limitées à 400 par projet ; une fois plein, une erreur non revue depuis 24 heures (donc déjà relevée par `sentinelle run`) laisse sa place, sinon la nouvelle est ignorée, et les erreurs serveur (qui demandent le jeton d'écriture) ne sont jamais évincées. Une erreur jamais vue envoie un message Telegram : au plus 10 par heure pour le navigateur et 30 pour le serveur.
 
 ## Disponibilité
 

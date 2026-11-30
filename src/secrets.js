@@ -1,10 +1,40 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { run } from './exec.js'
+import { configPath, expand } from './paths.js'
 
 // Secrets are referenced by name in the config, never stored in it.
 // Lookup order: environment variable SENTINELLE_SECRET_<NAME>, then the OS keychain
-// (macOS Keychain, or libsecret's secret-tool on Linux).
+// (macOS Keychain, or libsecret's secret-tool on Linux), then a private secrets file
+// (name=value lines, chmod 600) for machines without a keychain: servers, WSL, containers.
+// The scheduled jobs do not inherit the shell's environment: the file is what they read there.
 
 const envName = (name) => 'SENTINELLE_SECRET_' + name.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+
+export const secretsFile = () =>
+  process.env.SENTINELLE_SECRETS_FILE ? path.resolve(expand(process.env.SENTINELLE_SECRETS_FILE)) : path.join(path.dirname(configPath()), 'secrets.env')
+
+export function readSecretsFile(file, name) {
+  if (!fs.existsSync(file)) return ''
+  if (process.platform !== 'win32' && (fs.statSync(file).mode & 0o077)) {
+    throw new Error(`${file} can be read by other users: chmod 600 ${file}`)
+  }
+  for (const l of fs.readFileSync(file, 'utf8').split('\n')) {
+    const i = l.indexOf('=')
+    if (i > 0 && l.slice(0, i).trim() === name) return l.slice(i + 1).trim()
+  }
+  return ''
+}
+
+export function writeSecretsFile(file, name, value) {
+  if (/[\n=]/.test(name) || /\n/.test(value)) throw new Error('a secret name or value cannot contain a line break')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const kept = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((l) => l && l.slice(0, l.indexOf('=')).trim() !== name) : []
+  fs.writeFileSync(file, [...kept, `${name}=${value}`].join('\n') + '\n', { mode: 0o600 })
+  fs.chmodSync(file, 0o600)
+}
+
+const hasSecretTool = () => process.platform === 'linux' && run('secret-tool', ['--version']).code !== null
 
 export function getSecret(name) {
   if (!name) return ''
@@ -12,15 +42,16 @@ export function getSecret(name) {
   if (fromEnv) return fromEnv.trim()
   if (process.platform === 'darwin') {
     const r = run('security', ['find-generic-password', '-s', name, '-w'])
-    return r.code === 0 ? r.stdout.trim() : ''
+    if (r.code === 0) return r.stdout.trim()
   }
-  if (process.platform === 'linux') {
+  if (hasSecretTool()) {
     const r = run('secret-tool', ['lookup', 'sentinelle', name])
-    return r.code === 0 ? r.stdout.trim() : ''
+    if (r.code === 0 && r.stdout.trim()) return r.stdout.trim()
   }
-  return ''
+  return readSecretsFile(secretsFile(), name)
 }
 
+/** Stores a secret where getSecret finds it; returns where. */
 export function setSecret(name, value) {
   if (process.platform === 'darwin') {
     // Through `security -i` on stdin: the value never shows in the process list.
@@ -29,10 +60,11 @@ export function setSecret(name, value) {
     if (r.code !== 0) throw new Error(`keychain: ${r.stderr}`)
     return 'macOS Keychain'
   }
-  if (process.platform === 'linux') {
+  if (hasSecretTool()) {
     const r = run('secret-tool', ['store', '--label', `sentinelle ${name}`, 'sentinelle', name], { input: value })
-    if (r.code !== 0) throw new Error(`secret-tool: ${r.stderr || 'not installed (libsecret-tools)'}`)
-    return 'secret-tool'
+    if (r.code === 0) return 'secret-tool'
+    // No unlocked keyring (headless session): fall back to the file.
   }
-  throw new Error(`No keychain on this system: set ${envName(name)} in the environment instead.`)
+  writeSecretsFile(secretsFile(), name, value)
+  return secretsFile()
 }

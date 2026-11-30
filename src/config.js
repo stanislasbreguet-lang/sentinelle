@@ -61,7 +61,12 @@ export function validate(config) {
 
 export function load(file = configPath()) {
   if (!fs.existsSync(file)) return { ...structuredClone(DEFAULTS), _file: file, _missing: true }
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  let raw
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (err) {
+    throw new Error(`Invalid config ${file}: not valid JSON (${err.message})`)
+  }
   const config = merge(structuredClone(DEFAULTS), raw)
   const errors = validate(config)
   if (errors.length) throw new Error(`Invalid config ${file}:\n- ${errors.join('\n- ')}`)

@@ -10,7 +10,7 @@ Free to run: free tiers only (Cloudflare Workers, UptimeRobot, Telegram), no CI 
 
 | Check | Source | When |
 |---|---|---|
-| Vulnerable dependencies | `npm audit`, `composer audit` on the lockfile of the deployed branch | daily |
+| Vulnerable dependencies | `npm audit`, `composer audit` on the lockfile of the deployed branch (npm workspaces included) | daily |
 | Fix pull request | `npm audit fix` / `composer update`, lockfile only, versions within your ranges | daily, when a new vulnerability has a compatible fix |
 | End of life | [endoflife.date](https://endoflife.date), matched automatically to your dependencies (Next.js, React, Laravel, Symfony…) and runtimes (Node from `engines` or `.nvmrc`, PHP from `composer.json`) | daily |
 | New major versions | npm registry, Packagist (direct dependencies) | daily |
@@ -25,7 +25,7 @@ Alerts go to a GitHub issue per repository (new items as comments), a desktop no
 Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.1.2
+npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0
 sentinelle init
 sentinelle add ~/code/my-app --url https://my-app.example
 sentinelle run my-app --dry-run     # what would be reported, nothing sent
@@ -35,6 +35,12 @@ sentinelle doctor
 ```
 
 No machine on every day? See [templates/github-actions.yml](templates/github-actions.yml).
+
+**Supported**: macOS and Linux (Windows: in WSL, or with the GitHub Actions template). npm and Composer projects; with pnpm, yarn or bun, only the end of life of Node (and of the `stack` you list) is checked, and every run says so. A monorepo: add the folder of the app (`sentinelle add ~/code/repo/apps/web`).
+
+**Linux**: systemd user timers stop when you log out unless you run `loginctl enable-linger $USER`; `schedule install` tells you.
+
+**Upgrading**: `npm i -g github:stanislasbreguet-lang/sentinelle#<tag>`, then `sentinelle run --dry-run`. It should say "nothing new" for each project; if a new version reports something it could not see before and you want to skip it, run `sentinelle run --baseline` once. Then `sentinelle schedule install` again (it records the node in use).
 
 ## Config
 
@@ -61,9 +67,9 @@ One file per user, the single list of watched projects: `~/.config/sentinelle/co
 - Issues only go to **private** repositories unless `alerts.github.publicRepos` is `true`: a list of unfixed vulnerabilities is better kept private.
 - Webhook: `"alerts": { "webhook": { "enabled": true, "url": "https://…" } }` posts `{ project, text, content, url, items }` as JSON (`content` is what Discord reads, `text` what Slack and ntfy read).
 
-**Secrets** are never in the config, only their names. They are read from `SENTINELLE_SECRET_<NAME>` environment variables, else from the macOS Keychain or `secret-tool` (Linux).
+**Secrets** are never in the config, only their names. They are read from `SENTINELLE_SECRET_<NAME>` environment variables, else from the macOS Keychain or `secret-tool` (Linux), else from `~/.config/sentinelle/secrets.env` (`name=value` lines, `chmod 600`, `SENTINELLE_SECRETS_FILE` to move it). That file is for machines without a keychain (server, WSL): scheduled jobs do not see your shell's variables, and sentinelle writes there when no keychain is available.
 
-**State** (what was already reported) lives in `~/.local/state/sentinelle`. A check that fails keeps its state; an alert that cannot be delivered keeps it too, so nothing is lost: it is tried again on the next run.
+**State** (what was already reported) lives in `~/.local/state/sentinelle`. A check that fails keeps its state; an alert that cannot be delivered keeps it too, so nothing is lost: it is tried again on the next run. A check that keeps failing for more than 48 hours (`git fetch`, `npm audit`, endoflife.date, stackalarm, collector) becomes an alert of its own.
 
 ## Production errors
 
@@ -78,9 +84,9 @@ sentinelle collector deploy    # wrangler must be logged in
 Then copy two files into the app:
 
 - [`collector/client.js`](collector/client.js) for browser errors: `watchErrors({ url: '<collector>/report', release })` once at startup, in production only (Next.js: `instrumentation-client.ts`).
-- [`collector/server.js`](collector/server.js) for server errors: `reportServerError({ url: '<collector>/report/server', token, project, release }, err, route)` (Next.js: `onRequestError` in `instrumentation.ts`; Cloudflare Worker: through a service binding, since a Worker cannot call another `*.workers.dev` of the same account). `token` is the write token `collector deploy` created in your keychain: read it with `security find-generic-password -s sentinelle-collector-write -w` (macOS) or `secret-tool lookup sentinelle sentinelle-collector-write` (Linux), and store it as a server-only environment variable of the app.
+- [`collector/server.js`](collector/server.js) for server errors: `reportServerError({ url: '<collector>/report/server', token, project, release }, err, route)` (Next.js: `onRequestError` in `instrumentation.ts`; Cloudflare Worker: through a service binding, since a Worker cannot call another `*.workers.dev` of the same account). `token` is the write token `collector deploy` created in your keychain: read it with `security find-generic-password -s sentinelle-collector-write -w` (macOS) or `secret-tool lookup sentinelle sentinelle-collector-write` (Linux), or in `secrets.env`, and store it as a server-only environment variable of the app.
 
-What the collector keeps: message, stack, page path (no query string), version, count. No IP, no cookie, nothing about the person. Occurrences of one bug are grouped across builds. It accepts browser reports only from your projects' origins, rate-limits each IP, caps each project at 500 distinct errors and forgets errors unseen for 90 days. A never-seen error triggers one Telegram message: at most 10 per hour for browser errors and 30 for server errors.
+What the collector keeps: message, stack, page path (no query string), version, count. No IP, no cookie, nothing about the person. Occurrences of one bug are grouped across builds. It accepts browser reports only from your projects' origins (and their `www.` twin), rate-limits each IP, caps each project at 500 distinct errors and forgets errors unseen for 90 days. The `Origin` header can be forged outside a browser, so browser errors are capped at 400 per project: when full, one not seen for 24 hours (so already filed by `sentinelle run`) makes room, else the new one is dropped, and server errors (which need the write token) are never pushed out. A never-seen error triggers one Telegram message: at most 10 per hour for browser errors and 30 for server errors.
 
 ## Uptime
 

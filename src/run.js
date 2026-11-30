@@ -12,9 +12,10 @@ import * as eol from './checks/eol.js'
 import * as news from './checks/news.js'
 import * as errors from './checks/errors.js'
 import * as github from './alerts/github.js'
+import { failureItems, trackFailures } from './health.js'
 import { desktop, telegram, webhook } from './alerts/channels.js'
 
-const PROJECT_FILES = ['package.json', 'package-lock.json', 'composer.json', 'composer.lock', '.nvmrc', '.node-version', '.stackalarm.yaml']
+const PROJECT_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'composer.json', 'composer.lock', '.nvmrc', '.node-version', '.stackalarm.yaml']
 const SECTIONS = ['news', 'audit', 'eol', 'major', 'errors', 'misc']
 // One branch per ecosystem (sentinelle/fix-npm, sentinelle/fix-composer): fixes never overwrite each other.
 export const fixBranch = (check) => `sentinelle/fix-${check}`
@@ -60,29 +61,40 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
   const ref = `origin/${branch}`
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-'))
   try {
-    if (!fetchBranch(dir, branch)) state.log(`${project.name}: fetch failed, using the last fetched ${ref}`)
+    const fetched = fetchBranch(dir, branch)
+    if (!fetched) state.log(`${project.name}: fetch failed, using the last fetched ${ref}`)
     const files = Object.fromEntries(PROJECT_FILES.map((f) => [f, show(dir, ref, f)]))
     const ctx = {
       config, project, state, t, tmp, ref, files, fetch: fetchImpl, stateDir: state.dir,
+      read: (file) => show(dir, ref, file),
       warn: (m) => { state.log(`${project.name}: ${m}`); out.error(`${project.name}: ${m}`) },
     }
     // Nothing to read on the ref usually means a wrong branch: say it instead of a silent "nothing new".
     if (mode === 'all' && !files['package.json'] && !files['composer.json']) {
-      ctx.warn(`no package.json or composer.json on ${ref}; if that is the wrong branch: sentinelle add ${project.path} --branch <name>`)
+      ctx.warn(fetched
+        ? `no package.json or composer.json on ${ref}; if that is the wrong branch: sentinelle add ${project.path} --branch <name>`
+        : `cannot read ${ref}: git fetch failed (no "origin" remote, no network, or no access)`)
     }
 
     // Each check: { name, items, blocks?, pending?, fix? }. A check that throws is reported
     // and keeps its previous state, so its items come back on the next successful run.
     const results = []
+    const ran = ['fetch'], failed = fetched ? [] : ['fetch']
     const attempt = async (name, fn) => {
+      ran.push(name)
       try {
         results.push({ name, ...(await fn()) })
       } catch (err) {
+        failed.push(name)
         ctx.warn(`${name}: ${err.message}`)
       }
     }
     if (mode === 'all') {
       const candidates = []
+      const node = npm.nodeRuntime(files)
+      if (node) candidates.push(node)
+      const other = npm.unsupportedLockfile(files)
+      if (other) ctx.warn(`${other}: only npm (package-lock.json) and Composer are audited; dependencies not checked, Node end of life still checked`)
       if (config.checks.npm.enabled && npm.applies(ctx)) await attempt('npm', async () => { const r = await npm.check(ctx); candidates.push(...r.eol); return r })
       if (config.checks.composer.enabled && composer.applies(ctx)) await attempt('composer', async () => { const r = await composer.check(ctx); candidates.push(...r.eol); return r })
       if (config.checks.eol.enabled) await attempt('eol', () => eol.check(ctx, candidates))
@@ -91,6 +103,12 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
       results.push({ name: 'test', items: injectTest ? [{ key: 'test:injection', section: 'misc', text: t('test.item') }] : [] })
     }
     if (config.checks.errors.enabled && errors.applies(ctx)) await attempt('errors', () => errors.check(ctx))
+
+    // Always present, like 'test': a check that recovers clears its key, so a new failure is reported again.
+    const scope = mode === 'all' ? ['fetch', 'npm', 'composer', 'eol', 'news', 'errors'] : ['fetch', 'errors']
+    const failures = trackFailures(state.failures(project.name), { ran, failed, scope }, Date.now())
+    if (!dryRun) state.setFailures(project.name, failures)
+    results.push({ name: 'health', items: failureItems(failures, Date.now(), t) })
 
     const news_ = results.map((r) => ({ ...r, fresh: fresh(r.items, state.seen(project.name, r.name)) }))
     const newItems = news_.flatMap((r) => r.fresh)
@@ -153,7 +171,7 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
     let link = ''
     const gh = config.alerts.github
     if (gh.enabled && project.repo) {
-      const r = github.publish({ repo: project.repo, label: gh.label, title: t('issue.title'), body, allowPublic: gh.publicRepos, tmp })
+      const r = github.publish({ repo: project.repo, label: gh.label, title: t('issue.title'), body, allowPublic: gh.publicRepos, tmp, more: t('issue.truncated', { file: reportFile }) })
       if (r.ok) { sent.push('github'); link = r.url } else ctx.warn(`GitHub: ${r.reason}`)
     }
     if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary} (${link ? t('notify.issue') : t('notify.report', { file: reportFile })})`)) sent.push('desktop')

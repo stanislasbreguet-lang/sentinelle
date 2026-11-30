@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { activeProjects, load, save } from './config.js'
+import { DEFAULTS, activeProjects, load, save } from './config.js'
 import { configPath, expand, stateDir } from './paths.js'
 import { runAll } from './run.js'
 import { add, remove } from './commands/add.js'
@@ -30,6 +30,12 @@ Usage:
 Config: ${configPath()}  (SENTINELLE_CONFIG to override)
 Docs:   https://github.com/stanislasbreguet-lang/sentinelle`
 
+/** Why sentinelle cannot run on this system, or null. */
+export function unsupportedSystem(platform = process.platform) {
+  if (platform === 'win32') return 'Windows is not supported: run sentinelle in WSL, or on GitHub Actions with templates/github-actions.yml.'
+  return null
+}
+
 export async function main(argv) {
   const [command, ...rest] = argv
   const { values: o, positionals: args } = parseArgs({
@@ -41,6 +47,9 @@ export async function main(argv) {
     },
   })
   if (!command || command === 'help' || o.help) return void console.log(HELP)
+  const unsupported = unsupportedSystem()
+  if (unsupported) throw new Error(unsupported)
+  if (command === 'doctor') return doctor()
   const config = load()
   const needConfig = () => {
     if (config._missing) throw new Error(`No config yet: run \`sentinelle init\` (${config._file}).`)
@@ -104,27 +113,42 @@ export async function main(argv) {
       needConfig()
       known(args[0])
       return uptimeSetup(config, activeProjects(config, args[0]))
-    case 'doctor':
-      return doctor(config)
     default:
       throw new Error(`Unknown command "${command}". See \`sentinelle help\`.`)
   }
 }
 
-function doctor(config) {
+function doctor() {
   const line = (ok, what, hint = '') => console.log(`${ok ? '✓' : '✗'} ${what}${!ok && hint ? `  → ${hint}` : ''}`)
   line(Number(process.versions.node.split('.')[0]) >= 20, `node ${process.versions.node}`, 'Node 20 or newer')
-  line(!config._missing, `config ${config._file}`, 'sentinelle init')
+  let config
+  try {
+    config = load()
+  } catch (err) {
+    // A broken config must not hide everything else doctor can tell.
+    line(false, err.message, 'fix the file, then run sentinelle doctor again')
+    config = { ...structuredClone(DEFAULTS), _file: configPath(), _missing: true, _broken: true }
+  }
+  if (!config._broken) line(!config._missing, `config ${config._file}`, 'sentinelle init')
   line(has('git'), 'git')
   line(run('gh', ['auth', 'status']).code === 0, 'gh logged in (issues and pull requests)', 'gh auth login')
   line(has('npm'), 'npm (npm projects)')
   line(has('composer'), 'composer (PHP projects)', 'optional')
   line(has(expand(config.checks.news.command)), `${config.checks.news.command} (security news)`, 'optional: https://github.com/yoanbernabeu/stackalarm')
+  // A secrets file others can read makes getSecret throw: say it instead of stopping here.
+  const secret = (name) => {
+    try {
+      return getSecret(name)
+    } catch (err) {
+      line(false, err.message)
+      return ''
+    }
+  }
   if (config.collector.url) {
-    line(Boolean(getSecret(config.collector.readSecret)), `collector read token (${config.collector.readSecret})`, 'sentinelle collector deploy')
+    line(Boolean(secret(config.collector.readSecret)), `collector read token (${config.collector.readSecret})`, 'sentinelle collector deploy')
   }
   const tg = config.alerts.telegram
-  line(Boolean(getSecret(tg.tokenSecret) && getSecret(tg.chatSecret)), 'Telegram bot', 'optional: sentinelle telegram')
+  line(Boolean(secret(tg.tokenSecret) && secret(tg.chatSecret)), 'Telegram bot', 'optional: sentinelle telegram')
   if (!config._missing) console.log(schedule.status(config).join('\n'))
   const log = path.join(stateDir(config), 'sentinelle.log')
   if (fs.existsSync(log)) console.log(`Last log lines (${log}):\n${fs.readFileSync(log, 'utf8').trim().split('\n').slice(-5).join('\n')}`)

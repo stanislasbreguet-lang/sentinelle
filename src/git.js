@@ -10,8 +10,14 @@ export function fetchBranch(dir, branch) {
 }
 
 export function show(dir, ref, file) {
-  const r = run('git', ['-C', dir, 'show', `${ref}:${file}`])
+  // ./ : relative to the project folder, which may be a subfolder of the repository.
+  const r = run('git', ['-C', dir, 'show', `${ref}:./${file}`])
   return r.code === 0 ? r.stdout : null
+}
+
+/** True when `dir` is a git repository or a folder inside one. */
+export function isRepo(dir) {
+  return run('git', ['-C', dir, 'rev-parse', '--show-toplevel']).code === 0
 }
 
 export function remoteRepo(dir) {
@@ -40,12 +46,13 @@ export function defaultBranch(dir) {
  */
 export function pushFiles({ dir, baseRef, branch, files, message, tmp }) {
   const env = { GIT_INDEX_FILE: path.join(tmp, 'sentinelle-index') }
+  const prefix = must('git', ['-C', dir, 'rev-parse', '--show-prefix']).trim()
   must('git', ['-C', dir, 'read-tree', baseRef], { env })
   for (const [name, content] of Object.entries(files)) {
     const blobFile = path.join(tmp, 'blob')
     fs.writeFileSync(blobFile, content)
     const blob = must('git', ['-C', dir, 'hash-object', '-w', blobFile]).trim()
-    must('git', ['-C', dir, 'update-index', '--add', '--cacheinfo', `100644,${blob},${name}`], { env })
+    must('git', ['-C', dir, 'update-index', '--add', '--cacheinfo', `100644,${blob},${prefix}${name}`], { env })
   }
   const tree = must('git', ['-C', dir, 'write-tree'], { env }).trim()
   const remote = run('git', ['-C', dir, 'ls-remote', 'origin', `refs/heads/${branch}`]).stdout.split('\t')[0]
@@ -53,7 +60,11 @@ export function pushFiles({ dir, baseRef, branch, files, message, tmp }) {
     const remoteTree = run('git', ['-C', dir, 'rev-parse', `${remote}^{tree}`]).stdout.trim()
     if (remoteTree === tree) return 'unchanged'
   }
-  const commit = must('git', ['-C', dir, 'commit-tree', tree, '-p', baseRef], { input: message }).trim()
+  // A fresh machine may have no git identity: commit-tree would refuse.
+  const identity = run('git', ['-C', dir, 'config', 'user.email']).stdout.trim()
+    ? {}
+    : { GIT_AUTHOR_NAME: 'sentinelle', GIT_AUTHOR_EMAIL: 'sentinelle@localhost', GIT_COMMITTER_NAME: 'sentinelle', GIT_COMMITTER_EMAIL: 'sentinelle@localhost' }
+  const commit = must('git', ['-C', dir, 'commit-tree', tree, '-p', baseRef], { input: message, env: identity }).trim()
   must('git', ['-C', dir, 'push', '-qf', 'origin', `${commit}:refs/heads/${branch}`])
   return 'pushed'
 }

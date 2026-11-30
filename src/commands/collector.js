@@ -18,7 +18,12 @@ export function origins(config) {
   const out = {}
   for (const p of config.projects) {
     if (p.enabled === false || !p.errors || !p.url) continue
-    out[new URL(p.url).origin] = p.name
+    const u = new URL(p.url)
+    out[u.origin] = p.name
+    // A site often redirects from the apex to www or back: browsers then send the other origin.
+    const twin = new URL(u.origin)
+    twin.hostname = u.hostname.startsWith('www.') ? u.hostname.slice(4) : `www.${u.hostname}`
+    if (!(twin.origin in out)) out[twin.origin] = p.name
   }
   return out
 }
@@ -27,9 +32,14 @@ function wrangler(args, opts = {}) {
   return run('npx', [...WRANGLER, ...args], { timeout: 300_000, ...opts })
 }
 
-function ensureToken(name) {
+// A token missing here while the Worker already has one: another machine deployed it.
+// Making a new one would cut off every app that sends errors with the current one.
+function ensureToken(name, deployedSecrets, workerKey) {
   let value = getSecret(name)
   if (!value) {
+    if (deployedSecrets.includes(workerKey)) {
+      throw new Error(`the collector already has a ${workerKey} but this machine does not know it: copy secret "${name}" from the machine that deployed it (README, "Secrets"), then deploy again`)
+    }
     value = crypto.randomBytes(32).toString('hex')
     setSecret(name, value)
   }
@@ -47,15 +57,29 @@ export function deploy(config, log = console.log) {
   fs.cpSync(path.join(SOURCE, 'src'), path.join(work, 'src'), { recursive: true })
   fs.copyFileSync(path.join(SOURCE, 'schema.sql'), path.join(work, 'schema.sql'))
 
-  if (wrangler(['whoami'], { cwd: work }).code !== 0) throw new Error('wrangler is not logged in: run `npx wrangler login` in a terminal, then try again.')
+  // wrangler whoami exits 0 even when logged out: read what it says.
+  const who = wrangler(['whoami'], { cwd: work })
+  if (who.code !== 0 || /not authenticated|not logged in/i.test(who.stdout + who.stderr)) {
+    throw new Error('wrangler is not logged in: run `npx wrangler login` in a terminal, then try again.')
+  }
 
+  const dbName = c.databaseName || c.workerName
   if (!c.d1Id) {
-    const r = wrangler(['d1', 'create', c.databaseName || c.workerName], { cwd: work })
-    const id = (r.stdout + r.stderr).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?.[0]
-    if (!id) throw new Error(`D1 database not created: ${(r.stderr || r.stdout).slice(0, 400)}`)
-    c.d1Id = id
+    // Already there (config lost, second machine): reuse it.
+    const list = wrangler(['d1', 'list', '--json'], { cwd: work })
+    let existing
+    try { existing = JSON.parse(list.stdout).find((d) => d.name === dbName)?.uuid } catch { /* create below */ }
+    if (existing) {
+      c.d1Id = existing
+      log(`D1 database ${dbName} found`)
+    } else {
+      const r = wrangler(['d1', 'create', dbName], { cwd: work })
+      const id = (r.stdout + r.stderr).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?.[0]
+      if (!id) throw new Error(`D1 database not created: ${(r.stderr || r.stdout).slice(0, 400)}`)
+      c.d1Id = id
+      log(`D1 database ${dbName} created`)
+    }
     save(config)
-    log(`D1 database ${c.databaseName || c.workerName} created`)
   }
 
   const toml = fs
@@ -74,7 +98,16 @@ export function deploy(config, log = console.log) {
   const url = (d.stdout + d.stderr).match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0]
   if (!url) throw new Error('Worker URL not found in the deploy output')
 
-  const secrets = { READ_TOKEN: ensureToken(c.readSecret), WRITE_TOKEN: ensureToken(c.writeSecret) }
+  // Must be known for sure: guessing "none" would replace the tokens the apps use.
+  const listed = wrangler(['secret', 'list', '--format', 'json'], { cwd: work })
+  let deployedSecrets
+  try {
+    if (listed.code !== 0) throw new Error()
+    deployedSecrets = JSON.parse(listed.stdout.slice(listed.stdout.indexOf('['))).map((s) => s.name)
+  } catch {
+    throw new Error(`cannot list the collector's secrets, so its tokens are left as they are: ${(listed.stderr || listed.stdout).slice(0, 300)}`)
+  }
+  const secrets = { READ_TOKEN: ensureToken(c.readSecret, deployedSecrets, 'READ_TOKEN'), WRITE_TOKEN: ensureToken(c.writeSecret, deployedSecrets, 'WRITE_TOKEN') }
   const tg = config.alerts.telegram
   const tgToken = getSecret(tg.tokenSecret), tgChat = getSecret(tg.chatSecret)
   if (tgToken && tgChat) Object.assign(secrets, { TELEGRAM_TOKEN: tgToken, TELEGRAM_CHAT: tgChat })

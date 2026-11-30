@@ -117,8 +117,10 @@ test('collector origins: enabled projects with errors and a url', () => {
       { name: 'b', url: 'https://b.app', errors: false },
       { name: 'c', url: 'https://c.app', errors: true, enabled: false },
     ] }),
-    { 'https://a.app': 'a' },
+    { 'https://a.app': 'a', 'https://www.a.app': 'a' },
   )
+  // The www variant is allowed too: a site often redirects from one to the other.
+  assert.deepEqual(origins({ projects: [{ name: 'w', url: 'https://www.w.app', errors: true }] }), { 'https://www.w.app': 'w', 'https://w.app': 'w' })
 })
 
 test('pinnedVersion: what a constraint pins, nothing for open ranges', async () => {
@@ -192,4 +194,93 @@ test('add: guesses the remote branch, takes --branch on an existing project, sug
   const spaced = path.join(root, 'My App')
   execFileSync('git', ['init', '-q', spaced])
   assert.throws(() => add(config, spaced), /--name/)
+})
+
+test('add: a subfolder of a repository can be watched (monorepo)', async () => {
+  const { add } = await import('../src/commands/add.js')
+  const { execFileSync } = await import('node:child_process')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-'))
+  execFileSync('git', ['init', '-q', root])
+  const web = path.join(root, 'apps', 'web')
+  fs.mkdirSync(web, { recursive: true })
+  const config = { ...structuredClone(DEFAULTS), _file: path.join(root, 'config.json') }
+  assert.equal(add(config, web).project.name, 'web')
+  assert.throws(() => add(config, os.tmpdir()), /not in a git repository/)
+})
+
+test('fitBody: a body over GitHub\'s limit is cut at a line and says where the rest is', async () => {
+  const { fitBody } = await import('../src/alerts/github.js')
+  assert.equal(fitBody('short\n', 100, 'MORE'), 'short\n')
+  const long = Array.from({ length: 50 }, (_, i) => `- item ${i}`).join('\n')
+  const cut = fitBody(long, 120, 'MORE')
+  assert.ok(cut.length <= 120)
+  assert.ok(cut.endsWith('MORE'))
+  assert.match(cut, /^- item 0\n/)
+  assert.ok(cut.split('\n').slice(0, -2).every((l) => /^- item \d+$/.test(l)))
+})
+
+test('failures: a check failing for more than 48 hours becomes an item, recovery clears it', async () => {
+  const { trackFailures, failureItems } = await import('../src/health.js')
+  const t = translator('en')
+  const h = 3600e3
+  let f = trackFailures({}, { ran: ['npm', 'fetch'], failed: ['fetch'] }, 0)
+  assert.deepEqual(failureItems(f, 47 * h, t), [])
+  f = trackFailures(f, { ran: ['npm', 'fetch'], failed: ['fetch'] }, 47 * h)
+  assert.equal(f.fetch, 0, 'the first failure date is kept')
+  const items = failureItems(f, 49 * h, t)
+  assert.equal(items.length, 1)
+  assert.equal(items[0].key, 'failing:fetch')
+  assert.equal(items[0].section, 'misc')
+  // A check that did not run this time (errors-only pass) keeps its state.
+  assert.equal(trackFailures(f, { ran: ['errors'], failed: [] }, 50 * h).fetch, 0)
+  assert.deepEqual(trackFailures(f, { ran: ['fetch'], failed: [] }, 50 * h), {})
+  // A check this kind of pass decides on but that did not run (disabled, no lockfile any more) is forgotten.
+  const npmDown = trackFailures({}, { ran: ['npm'], failed: ['npm'] }, 0)
+  assert.deepEqual(trackFailures(npmDown, { ran: ['fetch'], failed: [], scope: ['fetch', 'npm'] }, h), {})
+  assert.deepEqual(trackFailures(npmDown, { ran: ['fetch', 'errors'], failed: [], scope: ['fetch', 'errors'] }, h), npmDown)
+})
+
+test('workspaceDirs: only folders inside the project, never a file: link outside it', async () => {
+  const { workspaceDirs } = await import('../src/checks/npm.js')
+  const lock = { packages: { '': {}, 'node_modules/a': { link: true }, 'packages/a': {}, '../shared': {}, '/abs': {}, 'packages/a/node_modules/x': {} } }
+  assert.deepEqual(workspaceDirs(lock), ['packages/a'])
+})
+
+test('secrets file: read when there is no keychain, written private, refused when others can read it', async () => {
+  const { readSecretsFile, writeSecretsFile } = await import('../src/secrets.js')
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-')), 'secrets.env')
+  assert.equal(readSecretsFile(file, 'x'), '')
+  writeSecretsFile(file, 'sentinelle-collector-write', 'abc')
+  writeSecretsFile(file, 'other', 'def')
+  writeSecretsFile(file, 'sentinelle-collector-write', 'ghi')
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  assert.equal(readSecretsFile(file, 'sentinelle-collector-write'), 'ghi')
+  assert.equal(readSecretsFile(file, 'other'), 'def')
+  fs.chmodSync(file, 0o644)
+  assert.throws(() => readSecretsFile(file, 'other'), /chmod 600/)
+})
+
+test('schedule: % is escaped for cron and systemd, paths with spaces are quoted', async () => {
+  const { cronLine, systemdService } = await import('../src/commands/schedule.js')
+  const job = { id: 'daily', args: ['run'], hour: 8, minute: 37, env: { PATH: '/a b/%bin' } }
+  const line = cronLine(job, '/logs/x%y', '/node dir/node', '/cli/sentinelle.js')
+  assert.match(line, /^37 8 \* \* \* /)
+  assert.ok(!/[^\\]%/.test(line), line)
+  assert.match(line, /'\/node dir\/node'/)
+  const unit = systemdService(job, '/node%dir/node', '/cli/sentinelle.js')
+  assert.ok(unit.includes('/node%%dir/node') && unit.includes('/a b/%%bin'), unit)
+})
+
+test('config: an unreadable JSON names the file', async () => {
+  const { load } = await import('../src/config.js')
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-')), 'config.json')
+  fs.writeFileSync(file, '{ "language": "en", }')
+  assert.throws(() => load(file), (e) => e.message.includes(file) && /JSON/.test(e.message))
+})
+
+test('unsupported system: Windows is refused with a way out', async () => {
+  const { unsupportedSystem } = await import('../src/cli.js')
+  assert.match(unsupportedSystem('win32'), /WSL/)
+  assert.equal(unsupportedSystem('darwin'), null)
+  assert.equal(unsupportedSystem('linux'), null)
 })
