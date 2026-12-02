@@ -1,5 +1,6 @@
 # sentinelle on GitHub Actions, for a repository watching itself (free on public repositories;
-# private repositories spend Actions minutes). Use it when no machine of yours is on every day.
+# private repositories spend Actions minutes: a run takes one or two, out of the 2,000 a month
+# of GitHub Free, and GitHub stops at your spending limit, $0 unless you raised it). Use it when no machine of yours is on every day.
 #
 # 1. Copy this file to .github/workflows/sentinelle.yml
 # 2. Commit sentinelle.config.json at the repository root, for example:
@@ -59,7 +60,7 @@ jobs:
         run: |
           git config user.name "sentinelle"
           git config user.email "sentinelle@users.noreply.github.com"
-          npx -y github:stanislasbreguet-lang/sentinelle#v0.2.0 run
+          npx -y sentinelle-cli@0.3.0 run
       - name: Keep what was reported
         if: always()
         uses: actions/cache/save@v4

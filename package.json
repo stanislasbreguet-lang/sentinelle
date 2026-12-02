@@ -1,7 +1,15 @@
 {
-  "name": "sentinelle",
-  "version": "0.2.0",
+  "name": "sentinelle-cli",
+  "version": "0.3.0",
   "description": "Watch your apps in production: vulnerabilities, end-of-life, outdated majors, runtime errors and uptime. Alerts only when something is new.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stanislasbreguet-lang/sentinelle.git"
+  },
+  "homepage": "https://github.com/stanislasbreguet-lang/sentinelle#readme",
+  "bugs": {
+    "url": "https://github.com/stanislasbreguet-lang/sentinelle/issues"
+  },
   "type": "module",
   "bin": {
     "sentinelle": "bin/sentinelle.js"
@@ -21,7 +29,8 @@
     "templates",
     "README.md",
     "README.fr.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "keywords": [
     "monitoring",
@@ -31,8 +40,15 @@
     "error-tracking",
     "uptime",
     "npm",
+    "pnpm",
+    "yarn",
+    "bun",
     "composer",
     "cloudflare-workers"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }

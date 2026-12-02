@@ -25,7 +25,7 @@ function jobs(config) {
 
 function guardInstall() {
   if (CLI.includes(`${path.sep}_npx${path.sep}`)) {
-    throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0')
+    throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g sentinelle-cli')
   }
 }
 

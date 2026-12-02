@@ -1,0 +1,9 @@
+name: Idea
+description: Something sentinelle should watch or do
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What you would like, and why
+    validations:
+      required: true

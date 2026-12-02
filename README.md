@@ -2,7 +2,7 @@
 
 Know about a problem in your apps before your users do. sentinelle watches your projects in production and **speaks only when something is new**: a vulnerability, a technology reaching end of life, a dependency a major version behind, an error in production, a site that goes down. When all is well, it stays silent.
 
-Free to run: free tiers only (Cloudflare Workers, UptimeRobot, Telegram), no CI minutes required.
+Free to run: free tiers only, no card asked, no CI minutes required (see [Costs](#costs)).
 
 [Version française](README.fr.md)
 
@@ -10,8 +10,8 @@ Free to run: free tiers only (Cloudflare Workers, UptimeRobot, Telegram), no CI 
 
 | Check | Source | When |
 |---|---|---|
-| Vulnerable dependencies | `npm audit`, `composer audit` on the lockfile of the deployed branch (npm workspaces included) | daily |
-| Fix pull request | `npm audit fix` / `composer update`, lockfile only, versions within your ranges | daily, when a new vulnerability has a compatible fix |
+| Vulnerable dependencies | `npm audit`, `composer audit` on the lockfile of the deployed branch; pnpm, yarn and bun lockfiles read directly and checked against the npm registry advisories, without the tool installed (workspaces included) | daily |
+| Fix pull request | `npm audit fix` / `composer update`, lockfile only, versions within your ranges (npm and Composer; for pnpm, yarn and bun each vulnerability says how to fix it) | daily, when a new vulnerability has a compatible fix |
 | End of life | [endoflife.date](https://endoflife.date), matched automatically to your dependencies (Next.js, React, Laravel, Symfony…) and runtimes (Node from `engines` or `.nvmrc`, PHP from `composer.json`) | daily |
 | New major versions | npm registry, Packagist (direct dependencies) | daily |
 | Security news | [stackalarm](https://github.com/yoanbernabeu/stackalarm), optional, with a `.stackalarm.yaml` in the project | daily |
@@ -25,7 +25,7 @@ Alerts go to a GitHub issue per repository (new items as comments), a desktop no
 Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0
+npm i -g sentinelle-cli            # the command is `sentinelle`
 sentinelle init
 sentinelle add ~/code/my-app --url https://my-app.example
 sentinelle run my-app --dry-run     # what would be reported, nothing sent
@@ -36,11 +36,11 @@ sentinelle doctor
 
 No machine on every day? See [templates/github-actions.yml](templates/github-actions.yml).
 
-**Supported**: macOS and Linux (Windows: in WSL, or with the GitHub Actions template). npm and Composer projects; with pnpm, yarn or bun, only the end of life of Node (and of the `stack` you list) is checked, and every run says so. A monorepo: add the folder of the app (`sentinelle add ~/code/repo/apps/web`).
+**Supported**: macOS and Linux (Windows: in WSL, or with the GitHub Actions template). npm, pnpm, yarn (1 and 2+), bun and Composer projects. bun's old binary `bun.lockb` is not read (every run says so, with the command that converts it to `bun.lock`). A monorepo: add the folder of the app (`sentinelle add ~/code/repo/apps/web`).
 
 **Linux**: systemd user timers stop when you log out unless you run `loginctl enable-linger $USER`; `schedule install` tells you.
 
-**Upgrading**: `npm i -g github:stanislasbreguet-lang/sentinelle#<tag>`, then `sentinelle run --dry-run`. It should say "nothing new" for each project; if a new version reports something it could not see before and you want to skip it, run `sentinelle run --baseline` once. Then `sentinelle schedule install` again (it records the node in use).
+**Upgrading**: `npm i -g sentinelle-cli@latest` (see [CHANGELOG.md](CHANGELOG.md)), then `sentinelle run --dry-run`. It should say "nothing new" for each project; if a new version reports something it could not see before and you want to skip it, run `sentinelle run --baseline` once. Then `sentinelle schedule install` again (it records the node in use).
 
 ## Config
 
@@ -92,6 +92,21 @@ What the collector keeps: message, stack, page path (no query string), version, 
 
 `sentinelle uptime [name]` walks you through UptimeRobot (free plan) for the project's `url` and `probes`.
 
+## Costs
+
+sentinelle is free software and runs on your machine. Every service it talks to is free, with no card asked; the optional ones too:
+
+| Service | For | Free tier | Over it |
+|---|---|---|---|
+| npm registry, Packagist, endoflife.date | vulnerabilities, majors, end of life | public APIs, no account | nothing |
+| GitHub (`gh`) | issues, fix pull requests | free | nothing |
+| Cloudflare Workers + D1 (optional) | production errors | 100,000 requests a day; D1: 5 GB, 5 million rows read and 100,000 written a day | on the free plan, refused until midnight UTC, never billed. `collector deploy` says whether the account has a paid plan |
+| Telegram (optional) | instant alerts | free | nothing |
+| UptimeRobot (optional) | uptime | 50 monitors, every 5 minutes | stays free unless you upgrade; check its terms for commercial use |
+| GitHub Actions (optional template) | no machine on every day | free on public repositories; private: 2,000 minutes a month on GitHub Free, a run takes one or two | GitHub stops at your spending limit, $0 by default |
+
+The collector keeps its own usage far below those quotas: 30 reports a minute per IP address, 500 errors per project, 10 browser and 30 server Telegram messages an hour at most, errors forgotten after 90 days.
+
 ## Claude Code plugin
 
 ```
@@ -105,8 +120,12 @@ One skill: set sentinelle up, watch a project, wire its production errors, triag
 
 ```sh
 npm test            # unit tests, CLI and collector
-npm run test:e2e    # two throwaway projects with real vulnerabilities, a local origin and a fake gh (network needed)
+npm run test:e2e    # throwaway projects (npm, Composer, pnpm, monorepo) with real vulnerabilities, a local origin and a fake gh (network needed)
 ```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md); security issues: [SECURITY.md](SECURITY.md).
 
 ## License
 

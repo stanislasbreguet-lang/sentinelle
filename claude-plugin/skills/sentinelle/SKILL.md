@@ -14,7 +14,7 @@ Pick the branch that matches the request.
 1. `sentinelle doctor`. Install what it marks ✗ and that the user wants; `composer` and `stackalarm` are optional.
 2. No config: `sentinelle init --language en|fr`, in the user's language.
 3. Ask which folders projects may come from and which to never watch; write them in the config's `roots` and `exclude`.
-4. `sentinelle schedule install`. It refuses an npx install: install globally first (`npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0`).
+4. `sentinelle schedule install`. It refuses an npx install: install globally first (`npm i -g sentinelle-cli`).
 
 Done when `sentinelle doctor` shows the config and both scheduled jobs.
 
