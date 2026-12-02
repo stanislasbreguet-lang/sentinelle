@@ -12,13 +12,13 @@ export function applies(ctx) {
   return Boolean(ctx.files['package.json'] && ctx.files['package-lock.json'])
 }
 
-// Lockfiles of the package managers sentinelle does not audit.
-const OTHER_LOCKFILES = ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']
-
-/** The other package manager's lockfile a project uses instead of package-lock.json, or null. */
+/**
+ * The lockfile a project uses that sentinelle cannot read, or null: only bun's old binary
+ * bun.lockb (bun 1.2 and later write the text bun.lock).
+ */
 export function unsupportedLockfile(files) {
-  if (!files['package.json'] || files['package-lock.json']) return null
-  return OTHER_LOCKFILES.find((f) => files[f]) ?? null
+  if (!files['package.json'] || files['package-lock.json'] || files['pnpm-lock.yaml'] || files['yarn.lock'] || files['bun.lock']) return null
+  return files['bun.lockb'] ? 'bun.lockb' : null
 }
 
 /** The Node version that runs: the pinned .nvmrc / .node-version first, engines only when it pins a version. */
@@ -71,6 +71,26 @@ function directDependencies(manifests, lock) {
   return [...out.values()]
 }
 
+/** Direct dependencies ({ name, version }) on an older breaking line than the registry's latest. */
+export async function majorItems(ctx, direct) {
+  let partial = false
+  const items = []
+  const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => { partial = true; return null }))
+  direct.forEach((d, i) => {
+    if (latest[i] && majorBehind(d.version, latest[i])) {
+      items.push({
+        key: `major:${d.name}@${latest[i].split('.')[0] === '0' ? latest[i].split('.').slice(0, 2).join('.') : latest[i].split('.')[0]}`,
+        section: 'major',
+        text: ctx.t('major.item', { pkg: d.name, current: d.version, latest: latest[i] }),
+      })
+    }
+  })
+  return { items, partial }
+}
+
+/** The end-of-life candidates of direct dependencies, as endoflife.date identifies them. */
+export const eolCandidates = (direct) => direct.map((d) => ({ purl: `pkg:npm/${d.name.replace('@', '%40')}`, version: d.version }))
+
 async function latestVersion(name, fetchImpl) {
   const res = await fetchImpl(`https://registry.npmjs.org/${name.replace('/', '%2F')}/latest`, {
     headers: { accept: 'application/json' },
@@ -113,19 +133,12 @@ export async function check(ctx) {
   const direct = directDependencies(manifests, lock)
   const canFix = !partial
   if (opts.majors) {
-    const latest = await pool(direct, 8, (d) => latestVersion(d.name, ctx.fetch).catch(() => { partial = true; return null }))
-    direct.forEach((d, i) => {
-      if (latest[i] && majorBehind(d.version, latest[i])) {
-        items.push({
-          key: `major:${d.name}@${latest[i].split('.')[0] === '0' ? latest[i].split('.').slice(0, 2).join('.') : latest[i].split('.')[0]}`,
-          section: 'major',
-          text: ctx.t('major.item', { pkg: d.name, current: d.version, latest: latest[i] }),
-        })
-      }
-    })
+    const m = await majorItems(ctx, direct)
+    items.push(...m.items)
+    partial ||= m.partial
   }
 
-  const eol = direct.map((d) => ({ purl: `pkg:npm/${d.name.replace('@', '%40')}`, version: d.version }))
+  const eol = eolCandidates(direct)
   return { items, eol, partial, fix: opts.fixPullRequest && canFix ? () => fix(ctx, dir) : null }
 }
 

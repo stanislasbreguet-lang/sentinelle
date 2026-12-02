@@ -10,7 +10,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/unit.test.js collector/test/logic.test.js",
+    "test": "node --test test/unit.test.js test/lockfiles.test.js test/lockfile-audit.test.js collector/test/logic.test.js",
     "test:e2e": "node test/e2e.mjs"
   },
   "files": [

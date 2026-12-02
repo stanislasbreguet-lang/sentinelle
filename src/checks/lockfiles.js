@@ -1,0 +1,338 @@
+// Lockfiles of pnpm, yarn and bun, read without the tool: the production packages (what
+// npm audit --omit=dev would see) and the direct dependencies (dev included, for majors and
+// end of life). Nothing is installed, no script runs.
+
+/**
+ * The subset of YAML that pnpm and yarn 2+ write: nested maps by indentation, block lists,
+ * quoted or plain scalars. Flow collections stay raw strings, except `{}` and `[]`.
+ */
+export function parseYaml(text) {
+  const root = {}
+  const stack = [{ indent: -1, value: root }]
+  for (const raw of text.split(/\r?\n/)) {
+    if (!raw.trim() || raw.trimStart().startsWith('#')) continue
+    const indent = raw.length - raw.trimStart().length
+    const line = raw.trim()
+    while (stack.length > 1 && indent <= stack.at(-1).indent) stack.pop()
+    let parent = stack.at(-1)
+    if (line.startsWith('- ')) {
+      if (!Array.isArray(parent.value)) {
+        // The list belongs to the last key of the enclosing map, which was opened as a map.
+        const owner = parent.owner
+        if (!owner) continue
+        const list = []
+        owner.map[owner.key] = list
+        parent.value = list
+      }
+      parent.value.push(scalar(line.slice(2).trim()))
+      continue
+    }
+    const { key, rest } = splitKey(line)
+    if (key === null || Array.isArray(parent.value)) continue
+    if (rest === '') {
+      const child = {}
+      parent.value[key] = child
+      stack.push({ indent, value: child, owner: { map: parent.value, key } })
+    } else {
+      parent.value[key] = scalar(rest)
+    }
+  }
+  return root
+}
+
+function splitKey(line) {
+  let i = 0
+  let key
+  if (line[0] === '"' || line[0] === "'") {
+    const end = line.indexOf(line[0], 1)
+    if (end < 0) return { key: null }
+    key = line.slice(1, end)
+    i = end + 1
+  } else {
+    i = line.search(/:(\s|$)/)
+    if (i < 0) return { key: null }
+    key = line.slice(0, i)
+  }
+  if (line[i] !== ':') return { key: null }
+  return { key, rest: line.slice(i + 1).trim() }
+}
+
+function scalar(s) {
+  if (s === '{}') return {}
+  if (s === '[]') return []
+  if ((s[0] === '"' || s[0] === "'") && s.at(-1) === s[0]) return s.slice(1, -1)
+  return s
+}
+
+const stripPeers = (v) => String(v).replace(/\(.*$/, '')
+
+/** "@scope/name@1.2.3" -> { name, version }. */
+function nameAt(spec) {
+  const at = spec.lastIndexOf('@')
+  return at > 0 ? { name: spec.slice(0, at), version: spec.slice(at + 1) } : null
+}
+
+const unique = (list) => [...new Map(list.map((p) => [`${p.name}@${p.version}`, p])).values()]
+
+/** Walks from `roots` through `depsOf(id)`, collecting each reached package once. */
+function walk(roots, depsOf, toPackage) {
+  const seen = new Set()
+  const out = []
+  const queue = [...roots]
+  while (queue.length) {
+    const id = queue.shift()
+    if (id == null || seen.has(id)) continue
+    seen.add(id)
+    const p = toPackage(id)
+    if (p) out.push(p)
+    queue.push(...depsOf(id))
+  }
+  return out
+}
+
+function pnpm(text) {
+  const lock = parseYaml(text)
+  // pnpm 9 keeps the graph in `snapshots`; pnpm 6-8 in `packages`, with a leading "/".
+  const graph = lock.snapshots ?? lock.packages ?? {}
+  const v6 = !lock.snapshots
+  const importers = lock.importers ?? { '.': lock }
+  const id = (name, version) => {
+    const v = String(version?.version ?? version)
+    if (v.startsWith('link:') || v.startsWith('file:')) return null
+    // An alias ("npm:other@1.0.0" in 6-8, "other@1.0.0" in 9) names the real package.
+    // The peers suffix ("15.1.0(react@19.0.0)") has an "@" too: look for the alias before it.
+    const real = stripPeers(v).includes('@', 1) ? v.replace(/^\//, '') : `${name}@${v}`
+    return v6 ? `/${real}` : real
+  }
+  const prodRoots = [], direct = []
+  for (const importer of Object.values(importers)) {
+    for (const group of ['dependencies', 'optionalDependencies', 'devDependencies']) {
+      for (const [name, version] of Object.entries(importer[group] ?? {})) {
+        const key = id(name, version)
+        if (!key) continue
+        if (group !== 'devDependencies') prodRoots.push(key)
+        const p = nameAt(stripPeers(key.replace(/^\//, '')))
+        if (p) direct.push(p)
+      }
+    }
+  }
+  const depsOf = (key) => {
+    const node = graph[key] ?? {}
+    return Object.entries({ ...(node.dependencies ?? {}), ...(node.optionalDependencies ?? {}) }).map(([n, v]) => id(n, v))
+  }
+  const toPackage = (key) => nameAt(stripPeers(key.replace(/^\//, '')))
+  return { manager: 'pnpm', partial: false, packages: unique(walk(prodRoots, depsOf, toPackage)), direct: unique(direct) }
+}
+
+/** "@scope/name@^1.0.0" -> "@scope/name"; an alias "x@npm:@scope/real@^1" -> "@scope/real". */
+function descriptorName(descriptor) {
+  const npmAlias = descriptor.indexOf('@npm:', 1)
+  const target = npmAlias > 0 ? descriptor.slice(npmAlias + 5) : descriptor
+  const at = target.indexOf('@', 1)
+  const name = at > 0 ? target.slice(0, at) : target
+  // yarn 2+ writes "name@npm:1.0.0" for a plain range: the part after "@npm:" is then a range, not a name.
+  return /^[\d^~<>=*]/.test(name) || name === '' ? descriptor.slice(0, descriptor.indexOf('@', 1)) : name
+}
+
+/** yarn 1 format: entries "a@^1, a@~1:" with indented `version "x"` and `dependencies:` blocks. */
+function parseYarn1(text) {
+  const entries = new Map()
+  let entry = null, block = null
+  for (const raw of text.split(/\r?\n/)) {
+    if (!raw.trim() || raw.startsWith('#')) continue
+    const indent = raw.length - raw.trimStart().length
+    const line = raw.trim()
+    if (indent === 0) {
+      entry = { version: null, dependencies: {} }
+      for (const d of line.replace(/:$/, '').split(/,\s*/)) entries.set(d.replace(/^"|"$/g, ''), entry)
+      block = null
+    } else if (entry && indent === 2) {
+      block = /^(dependencies|optionalDependencies):$/.test(line) ? line.slice(0, -1) : null
+      const m = line.match(/^version\s+"?([^"\s]+)"?$/)
+      if (m) entry.version = m[1]
+    } else if (entry && block && indent === 4) {
+      const m = line.match(/^"?([^"\s]+)"?\s+"?([^"]+?)"?$/)
+      if (m) entry.dependencies[m[1]] = m[2]
+    }
+  }
+  return entries
+}
+
+function manifestRoots(pkgJson) {
+  let pkg = {}
+  try { pkg = JSON.parse(pkgJson ?? '{}') } catch { /* unreadable: no roots */ }
+  const prod = { ...(pkg.dependencies ?? {}), ...(pkg.optionalDependencies ?? {}) }
+  return { prod, all: { ...prod, ...(pkg.devDependencies ?? {}) } }
+}
+
+/** Folders of the yarn 1 workspaces: literal paths, and "dir/*" patterns listed through `list`. */
+function yarnWorkspaceDirs(pkgJson, list) {
+  let pkg = {}
+  try { pkg = JSON.parse(pkgJson ?? '{}') } catch { /* unreadable: no workspaces */ }
+  const patterns = Array.isArray(pkg.workspaces) ? pkg.workspaces : pkg.workspaces?.packages ?? []
+  const dirs = []
+  let partial = false
+  for (const pattern of patterns) {
+    const p = String(pattern).replace(/\/$/, '')
+    if (/^[^*?[{]+\/\*$/.test(p) && list) dirs.push(...list(p.slice(0, -2)).map((d) => `${p.slice(0, -2)}/${d}`))
+    else if (!/[*?[{]/.test(p)) dirs.push(p)
+    else partial = true
+  }
+  return { dirs, partial }
+}
+
+function yarn1(text, pkgJson, { read, list } = {}) {
+  const entries = parseYarn1(text)
+  const manifests = [manifestRoots(pkgJson)]
+  const ws = yarnWorkspaceDirs(pkgJson, list)
+  let partial = ws.partial
+  for (const dir of ws.dirs) {
+    const raw = read?.(`${dir}/package.json`) ?? null
+    if (raw === null) partial = true
+    else manifests.push(manifestRoots(raw))
+  }
+  const toPackage = (d) => {
+    const e = entries.get(d)
+    return e?.version ? { name: descriptorName(d), version: e.version } : null
+  }
+  const depsOf = (d) => Object.entries(entries.get(d)?.dependencies ?? {}).map(([n, r]) => `${n}@${r}`)
+  const roots = (deps) => Object.entries(deps).map(([n, r]) => `${n}@${r}`)
+  // A workspace that cannot be read hides its roots: then every locked package counts.
+  const prodRoots = partial ? [...entries.keys()] : manifests.flatMap((m) => roots(m.prod))
+  return {
+    manager: 'yarn',
+    partial,
+    packages: unique(walk(prodRoots, depsOf, toPackage)),
+    direct: unique(manifests.flatMap((m) => roots(m.all)).map(toPackage).filter(Boolean)),
+  }
+}
+
+/**
+ * yarn 2+: YAML, one entry per resolution, keyed by its descriptors ("a@npm:^1, a@npm:~1").
+ * Workspaces are entries too ("name@workspace:."), with dev and production dependencies mixed:
+ * each workspace's package.json tells them apart; one that cannot be read counts entirely
+ * (better a false alarm than a silent hole).
+ */
+function yarnBerry(text, pkgJson, { read } = {}) {
+  const lock = parseYaml(text)
+  const entries = new Map()
+  for (const [keys, entry] of Object.entries(lock)) {
+    if (keys === '__metadata') continue
+    for (const d of keys.split(/,\s*/)) entries.set(d, entry)
+  }
+  let partial = false
+  /** Development-only dependency names of the workspace in `dir`, or null when its package.json cannot be read. */
+  const devOf = (dir) => {
+    const raw = dir === '.' ? pkgJson : read?.(`${dir}/package.json`) ?? null
+    if (raw == null) return null
+    const m = manifestRoots(raw)
+    return new Set(Object.keys(m.all).filter((n) => !(n in m.prod)))
+  }
+  const descriptor = (name, range) => `${name}@${/^[a-z]+:/.test(range) ? range : `npm:${range}`}`
+  const isWorkspace = (d) => d.includes('@workspace:')
+  const toPackage = (d) => {
+    const e = entries.get(d)
+    if (!e?.version || isWorkspace(d) || !String(e.resolution ?? d).includes('@npm:')) return null
+    return { name: descriptorName(String(e.resolution ?? d)), version: String(e.version) }
+  }
+  // A workspace reached as a dependency is not walked: its production dependencies are roots already.
+  const depsOf = (d) => isWorkspace(d) ? [] : Object.entries(entries.get(d)?.dependencies ?? {}).map(([n, r]) => descriptor(n, String(r)))
+  const prodRoots = [], allRoots = []
+  for (const [d, e] of entries) {
+    if (!isWorkspace(d)) continue
+    const dev = devOf(String(e.resolution ?? d).replace(/^.+?@workspace:/, ''))
+    if (!dev) partial = true
+    for (const [n, r] of Object.entries(e.dependencies ?? {})) {
+      const key = descriptor(n, String(r))
+      allRoots.push(key)
+      if (!dev?.has(n)) prodRoots.push(key)
+    }
+  }
+  return {
+    manager: 'yarn',
+    partial,
+    packages: unique(walk(prodRoots, depsOf, toPackage)),
+    direct: unique(allRoots.map(toPackage).filter(Boolean)),
+  }
+}
+
+/** JSON with trailing commas (bun.lock): commas before } or ] are dropped, outside strings only. */
+export function parseLooseJson(text) {
+  let out = '', inString = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (inString) {
+      out += c
+      if (c === '\\') out += text[++i] ?? ''
+      else if (c === '"') inString = false
+    } else if (c === '"') {
+      inString = true
+      out += c
+    } else if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1, i + 200))) {
+      // trailing comma: dropped
+    } else {
+      out += c
+    }
+  }
+  return JSON.parse(out)
+}
+
+/**
+ * bun.lock: `packages` keyed by install path ("debug", or "debug/ms" when a version is nested),
+ * each ["name@version", registry, { dependencies }, integrity]. A dependency resolves like
+ * Node does: the nested path first, then each parent, then the top.
+ */
+function bun(text) {
+  const lock = parseLooseJson(text)
+  const packages = lock.packages ?? {}
+  const resolve = (from, name) => {
+    const parts = from ? from.split('/') : []
+    for (let i = parts.length; i >= 0; i--) {
+      const key = [...parts.slice(0, i), name].join('/')
+      if (packages[key]) return key
+    }
+    return null
+  }
+  const toPackage = (key) => {
+    const p = nameAt(String(packages[key]?.[0] ?? ''))
+    return p && /^\d/.test(p.version) ? p : null
+  }
+  const depsOf = (key) => {
+    const meta = packages[key]?.[2] ?? {}
+    return Object.keys({ ...(meta.dependencies ?? {}), ...(meta.optionalDependencies ?? {}) }).map((n) => resolve(key, n))
+  }
+  const prodRoots = [], allRoots = []
+  for (const [dir, ws] of Object.entries(lock.workspaces ?? {})) {
+    // A workspace's own versions are nested under its name.
+    const scope = dir === '' ? '' : ws.name ?? ''
+    for (const group of ['dependencies', 'optionalDependencies', 'devDependencies']) {
+      for (const n of Object.keys(ws[group] ?? {})) {
+        const key = resolve(scope, n)
+        allRoots.push(key)
+        if (group !== 'devDependencies') prodRoots.push(key)
+      }
+    }
+  }
+  return {
+    manager: 'bun',
+    partial: false,
+    packages: unique(walk(prodRoots, depsOf, toPackage)),
+    direct: unique(allRoots.filter(Boolean).map(toPackage).filter(Boolean)),
+  }
+}
+
+/**
+ * The lockfile of a pnpm, yarn or bun project, read: { manager, packages, direct, partial },
+ * or null when the project has none of them. `files` maps file names to their content;
+ * `read(path)` and `list(folder)` reach the rest of the project, for yarn workspaces.
+ * `partial`: a workspace could not be read, so its dependencies all counted as production.
+ */
+export function readLockfile(files, repo = {}) {
+  if (files['pnpm-lock.yaml']) return pnpm(files['pnpm-lock.yaml'])
+  if (files['yarn.lock']) {
+    const text = files['yarn.lock']
+    return /^__metadata:/m.test(text) ? yarnBerry(text, files['package.json'], repo) : yarn1(text, files['package.json'], repo)
+  }
+  if (files['bun.lock']) return bun(files['bun.lock'])
+  return null
+}

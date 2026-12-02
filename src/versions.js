@@ -62,3 +62,36 @@ export function pinnedVersion(v) {
   const m = s.replace(/^[=^~v]+/, '').match(/^(\d+(?:\.\d+){0,2})(?:\.[x*])?$/)
   return m ? m[1] : null
 }
+
+/** Full comparison, pre-releases included: 1.0.0-beta < 1.0.0. */
+function compareFull(a, b) {
+  const c = compare(a, b)
+  if (c) return c
+  const pre = (v) => String(v).replace(/^v/, '').split('+')[0].split('-').slice(1).join('-')
+  const x = pre(a), y = pre(b)
+  if (x === y) return 0
+  if (!x) return 1
+  if (!y) return -1
+  return x < y ? -1 : 1
+}
+
+/**
+ * Whether `version` is in `range`, for the ranges advisories use: comparators joined by spaces
+ * (">=2.0.0 <2.6.9", ">= 2.0.0 < 2.6.9"), alternatives with "||", "=x", a bare version, "*",
+ * and "a - b". An unreadable range counts as matching: better a false alarm than a silent hole.
+ */
+export function satisfies(version, range) {
+  const r = String(range ?? '').trim()
+  if (!r || r === '*') return true
+  return r.split('||').some((set) => {
+    const s = set.trim().replace(/(<=|>=|<|>|=)\s+/g, '$1')
+    const hyphen = s.match(/^(\S+)\s+-\s+(\S+)$/)
+    const comparators = hyphen ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`] : s.split(/\s+/)
+    return comparators.every((c) => {
+      const m = c.match(/^(<=|>=|<|>|=)?v?(\d[\w.+-]*)$/)
+      if (!m) return c === '*' || c === ''
+      const d = compareFull(version, m[2])
+      return { '<': d < 0, '<=': d <= 0, '>': d > 0, '>=': d >= 0, '=': d === 0 }[m[1] ?? '=']
+    })
+  })
+}

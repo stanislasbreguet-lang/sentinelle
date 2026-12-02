@@ -5,9 +5,10 @@ import { activeProjects } from './config.js'
 import { expand, stateDir } from './paths.js'
 import { State, fresh } from './state.js'
 import { translator } from './i18n.js'
-import { fetchBranch, show, pushFiles } from './git.js'
+import { fetchBranch, listDir, show, pushFiles } from './git.js'
 import * as npm from './checks/npm.js'
 import * as composer from './checks/composer.js'
+import * as lockfileAudit from './checks/lockfile-audit.js'
 import * as eol from './checks/eol.js'
 import * as news from './checks/news.js'
 import * as errors from './checks/errors.js'
@@ -67,6 +68,7 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
     const ctx = {
       config, project, state, t, tmp, ref, files, fetch: fetchImpl, stateDir: state.dir,
       read: (file) => show(dir, ref, file),
+      list: (folder) => listDir(dir, ref, folder),
       warn: (m) => { state.log(`${project.name}: ${m}`); out.error(`${project.name}: ${m}`) },
     }
     // Nothing to read on the ref usually means a wrong branch: say it instead of a silent "nothing new".
@@ -94,8 +96,10 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
       const node = npm.nodeRuntime(files)
       if (node) candidates.push(node)
       const other = npm.unsupportedLockfile(files)
-      if (other) ctx.warn(`${other}: only npm (package-lock.json) and Composer are audited; dependencies not checked, Node end of life still checked`)
+      if (other) ctx.warn(`${other}: binary lockfile, dependencies not checked (Node end of life still is); bun 1.2 and later convert it: bun install --save-text-lockfile --frozen-lockfile --lockfile-only`)
+      // pnpm, yarn and bun run as the npm check, with the same keys and settings.
       if (config.checks.npm.enabled && npm.applies(ctx)) await attempt('npm', async () => { const r = await npm.check(ctx); candidates.push(...r.eol); return r })
+      else if (config.checks.npm.enabled && lockfileAudit.applies(ctx)) await attempt('npm', async () => { const r = await lockfileAudit.check(ctx); candidates.push(...r.eol); return r })
       if (config.checks.composer.enabled && composer.applies(ctx)) await attempt('composer', async () => { const r = await composer.check(ctx); candidates.push(...r.eol); return r })
       if (config.checks.eol.enabled) await attempt('eol', () => eol.check(ctx, candidates))
       if (config.checks.news.enabled) await attempt('news', () => news.check(ctx))
