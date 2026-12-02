@@ -46,7 +46,38 @@ function ensureToken(name, deployedSecrets, workerKey) {
   return value
 }
 
-export function deploy(config, log = console.log) {
+/**
+ * Names of the paid subscriptions in a Cloudflare /subscriptions answer: [] on the free plan,
+ * null when the answer says nothing (no access, error).
+ */
+export function paidPlans(answer) {
+  if (!answer?.success || !Array.isArray(answer.result)) return null
+  return answer.result.filter((s) => Number(s.price) > 0).map((s) => s.rate_plan?.public_name || s.rate_plan?.id || 'paid plan')
+}
+
+// On the free plan, Cloudflare stops what goes over its quotas instead of billing it: that is
+// what makes the collector free. A paid subscription changes that, so deploy says it.
+export async function planNotice(work, log) {
+  try {
+    const who = JSON.parse(wrangler(['whoami', '--json'], { cwd: work }).stdout)
+    const token = wrangler(['auth', 'token'], { cwd: work }).stdout.trim().split('\n').at(-1)
+    const accounts = who.accounts ?? []
+    const account = process.env.CLOUDFLARE_ACCOUNT_ID || (accounts.length === 1 ? accounts[0].id : null)
+    if (!account || !token) throw new Error()
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/subscriptions`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    })
+    const paid = paidPlans(await res.json())
+    if (paid === null) throw new Error()
+    if (paid.length) log(`Cloudflare: this account has ${paid.join(', ')}. Usage beyond the included quotas is billed; the collector keeps its own usage low (rate limit, caps), but it is no longer free by construction.`)
+    else log('Cloudflare: free plan. Over its quotas, requests are refused, never billed.')
+  } catch {
+    log('Cloudflare: plan not read. On the free plan nothing is ever billed; check Workers & Pages > Plans in the dashboard.')
+  }
+}
+
+export async function deploy(config, log = console.log) {
   const c = config.collector
   for (const p of config.projects) {
     if (p.enabled !== false && p.errors && !p.url) log(`${p.name}: no url, so the collector will refuse its reports (sentinelle add <dir> --url <production url>).`)
@@ -62,6 +93,7 @@ export function deploy(config, log = console.log) {
   if (who.code !== 0 || /not authenticated|not logged in/i.test(who.stdout + who.stderr)) {
     throw new Error('wrangler is not logged in: run `npx wrangler login` in a terminal, then try again.')
   }
+  await planNotice(work, log)
 
   const dbName = c.databaseName || c.workerName
   if (!c.d1Id) {

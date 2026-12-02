@@ -102,7 +102,7 @@ export async function main(argv) {
     case 'collector': {
       needConfig()
       if (args[0] !== 'deploy') throw new Error('Usage: sentinelle collector deploy')
-      const r = collector.deploy(config)
+      const r = await collector.deploy(config)
       console.log(`Collector online: ${r.url}\nAllowed origins: ${JSON.stringify(r.origins)}\nInstant Telegram alerts: ${r.telegram ? 'on' : 'off'}`)
       return
     }

@@ -284,3 +284,11 @@ test('unsupported system: Windows is refused with a way out', async () => {
   assert.equal(unsupportedSystem('darwin'), null)
   assert.equal(unsupportedSystem('linux'), null)
 })
+
+test('collector: a paid Cloudflare subscription is named, the free plan is not', async () => {
+  const { paidPlans } = await import('../src/commands/collector.js')
+  assert.deepEqual(paidPlans({ success: true, result: [] }), [])
+  assert.deepEqual(paidPlans({ success: true, result: [{ price: 0, rate_plan: { public_name: 'Free' } }] }), [])
+  assert.deepEqual(paidPlans({ success: true, result: [{ price: 5, state: 'Paid', rate_plan: { public_name: 'Workers Paid' } }] }), ['Workers Paid'])
+  assert.equal(paidPlans({ success: false, errors: [{ message: 'denied' }] }), null, 'unknown, not free')
+})
