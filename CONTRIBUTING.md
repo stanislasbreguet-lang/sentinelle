@@ -8,6 +8,7 @@ Thanks for helping. sentinelle has no runtime dependency and must keep none: Nod
 git clone https://github.com/stanislasbreguet-lang/sentinelle && cd sentinelle
 npm test            # unit tests, about a second, no network
 npm run test:e2e    # throwaway projects with real vulnerabilities; needs network, npm and composer
+SKIP_SCHEDULE=1 test/install.sh 0.3.1   # the version published on npm, installed like a newcomer would
 npm link            # the `sentinelle` command now runs your copy
 ```
 
