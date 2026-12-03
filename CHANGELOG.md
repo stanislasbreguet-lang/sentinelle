@@ -2,6 +2,13 @@
 
 Every release, newest first. Upgrading: `npm i -g sentinelle-cli@latest`, then `sentinelle run --dry-run` (it should say "nothing new"), then `sentinelle schedule install`.
 
+## 0.3.1 — 2026-12-03
+
+No change to the tool itself.
+
+- First release published to npm by GitHub Actions (trusted publishing, with provenance); 0.3.0 was published by hand.
+- CI: `actions/checkout` 7 and `actions/setup-node` 6.
+
 ## 0.3.0 — 2026-12-02
 
 Published on npm as **`sentinelle-cli`** (the command is still `sentinelle`). Coming from a `github:` install: `npm rm -g sentinelle && npm i -g sentinelle-cli`.

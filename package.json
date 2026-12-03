@@ -1,6 +1,6 @@
 {
   "name": "sentinelle-cli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Watch your apps in production: vulnerabilities, end-of-life, outdated majors, runtime errors and uptime. Alerts only when something is new.",
   "repository": {
     "type": "git",
