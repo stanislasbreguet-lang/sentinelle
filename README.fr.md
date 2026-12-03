@@ -2,7 +2,7 @@
 
 Savoir qu'une app a un problème avant ses utilisateurs. sentinelle surveille vos projets en production et **ne parle que s'il y a du nouveau** : une faille, une techno qui arrive en fin de vie, une dépendance en retard d'une version majeure, une erreur en production, un site qui tombe. Quand tout va bien, elle se tait.
 
-Gratuit à faire tourner : uniquement des offres gratuites (Cloudflare Workers, UptimeRobot, Telegram), sans minutes de CI.
+Gratuit à faire tourner : uniquement des offres gratuites, sans carte bancaire ni minutes de CI (voir [Coûts](#coûts)).
 
 [English version](README.md)
 
@@ -10,8 +10,8 @@ Gratuit à faire tourner : uniquement des offres gratuites (Cloudflare Workers, 
 
 | Contrôle | Source | Quand |
 |---|---|---|
-| Dépendances vulnérables | `npm audit`, `composer audit` sur le lockfile de la branche déployée (workspaces npm compris) | chaque jour |
-| PR de correctif | `npm audit fix` / `composer update`, lockfile seul, dans vos plages de versions | chaque jour, quand une nouvelle faille a un correctif compatible |
+| Dépendances vulnérables | `npm audit`, `composer audit` sur le lockfile de la branche déployée ; lockfiles pnpm, yarn et bun lus directement et confrontés aux avis du registre npm, sans que l'outil soit installé (workspaces compris) | chaque jour |
+| PR de correctif | `npm audit fix` / `composer update`, lockfile seul, dans vos plages de versions (npm et Composer ; pour pnpm, yarn et bun, chaque faille indique comment la corriger) | chaque jour, quand une nouvelle faille a un correctif compatible |
 | Fins de vie | [endoflife.date](https://endoflife.date), relié automatiquement à vos dépendances (Next.js, React, Laravel, Symfony…) et runtimes (Node depuis `engines` ou `.nvmrc`, PHP depuis `composer.json`) | chaque jour |
 | Versions majeures en retard | registre npm, Packagist (dépendances directes) | chaque jour |
 | Actualité sécurité | [stackalarm](https://github.com/yoanbernabeu/stackalarm), optionnel, avec un `.stackalarm.yaml` dans le projet | chaque jour |
@@ -25,7 +25,7 @@ Les alertes vont dans une issue GitHub par repo (les nouveautés en commentaire)
 Node 20 ou plus, `git`, et [`gh`](https://cli.github.com) connecté pour les issues et les PR.
 
 ```sh
-npm i -g github:stanislasbreguet-lang/sentinelle#v0.2.0
+npm i -g sentinelle-cli            # la commande s'appelle `sentinelle`
 sentinelle init --language fr
 sentinelle add ~/code/mon-app --url https://mon-app.example
 sentinelle run mon-app --dry-run    # ce qui serait signalé, rien n'est envoyé
@@ -36,11 +36,11 @@ sentinelle doctor
 
 Pas de machine allumée tous les jours ? Voir [templates/github-actions.yml](templates/github-actions.yml).
 
-**Pris en charge** : macOS et Linux (Windows : dans WSL, ou avec le template GitHub Actions). Projets npm et Composer ; avec pnpm, yarn ou bun, seule la fin de vie de Node (et de la `stack` déclarée) est vérifiée, et chaque passe le rappelle. Un monorepo : ajouter le dossier de l'app (`sentinelle add ~/code/repo/apps/web`).
+**Pris en charge** : macOS et Linux (Windows : dans WSL, ou avec le template GitHub Actions). Projets npm, pnpm, yarn (1 et 2+), bun et Composer. L'ancien lockfile binaire de bun, `bun.lockb`, n'est pas lu (chaque passe le rappelle, avec la commande qui le convertit en `bun.lock`). Un monorepo : ajouter le dossier de l'app (`sentinelle add ~/code/repo/apps/web`).
 
 **Linux** : les timers systemd utilisateur s'arrêtent à la déconnexion, sauf après `loginctl enable-linger $USER` ; `schedule install` le rappelle.
 
-**Mettre à jour** : `npm i -g github:stanislasbreguet-lang/sentinelle#<tag>`, puis `sentinelle run --dry-run`. Il doit répondre « nothing new » pour chaque projet ; si une nouvelle version signale quelque chose qu'elle ne voyait pas avant et qu'on veut l'ignorer, lancer une fois `sentinelle run --baseline`. Puis relancer `sentinelle schedule install` (il enregistre le node utilisé).
+**Mettre à jour** : `npm i -g sentinelle-cli@latest` (voir [CHANGELOG.md](CHANGELOG.md)), puis `sentinelle run --dry-run`. Il doit répondre « nothing new » pour chaque projet ; si une nouvelle version signale quelque chose qu'elle ne voyait pas avant et qu'on veut l'ignorer, lancer une fois `sentinelle run --baseline`. Puis relancer `sentinelle schedule install` (il enregistre le node utilisé).
 
 ## Configuration
 
@@ -93,6 +93,21 @@ Ce que garde le collecteur : message, pile, chemin de la page (sans paramètres)
 
 `sentinelle uptime [nom]` guide le réglage d'UptimeRobot (offre gratuite) pour l'`url` et les `probes` du projet.
 
+## Coûts
+
+sentinelle est un logiciel libre qui tourne sur votre machine. Tous les services qu'elle utilise sont gratuits, sans carte bancaire, les facultatifs aussi :
+
+| Service | Pour | Offre gratuite | Au-delà |
+|---|---|---|---|
+| Registre npm, Packagist, endoflife.date | failles, majeures, fins de vie | API publiques, sans compte | rien |
+| GitHub (`gh`) | issues, PR de correctif | gratuit | rien |
+| Cloudflare Workers + D1 (facultatif) | erreurs en production | 100 000 requêtes par jour ; D1 : 5 Go, 5 millions de lignes lues et 100 000 écrites par jour | sur le plan gratuit, refusé jusqu'à minuit UTC, jamais facturé. `collector deploy` dit si le compte a un plan payant |
+| Telegram (facultatif) | alertes immédiates | gratuit | rien |
+| UptimeRobot (facultatif) | disponibilité | 50 sondes, toutes les 5 minutes | reste gratuit sauf passage à une offre payante ; vérifier ses conditions pour un usage commercial |
+| GitHub Actions (template facultatif) | pas de machine allumée tous les jours | gratuit sur un repo public ; privé : 2 000 minutes par mois avec GitHub Free, une passe en prend une ou deux | GitHub s'arrête à votre plafond de dépenses, 0 $ par défaut |
+
+Le collecteur reste très en dessous de ces quotas : 30 rapports par minute et par adresse IP, 500 erreurs par projet, au plus 10 messages Telegram par heure pour le navigateur et 30 pour le serveur, erreurs oubliées après 90 jours.
+
 ## Plugin Claude Code
 
 ```
@@ -106,8 +121,12 @@ Un skill : installer sentinelle, surveiller un projet, brancher ses erreurs de p
 
 ```sh
 npm test            # tests unitaires, CLI et collecteur
-npm run test:e2e    # deux projets jetables avec de vraies failles, un remote local et un faux gh (réseau nécessaire)
+npm run test:e2e    # projets jetables (npm, Composer, pnpm, monorepo) avec de vraies failles, un remote local et un faux gh (réseau nécessaire)
 ```
+
+## Contribuer
+
+Voir [CONTRIBUTING.md](CONTRIBUTING.md) ; failles de sécurité : [SECURITY.md](SECURITY.md).
 
 ## Licence
 

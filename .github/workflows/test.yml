@@ -19,3 +19,19 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: git config --global init.defaultBranch main
       - run: npm test
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer
+      - run: |
+          git config --global init.defaultBranch main
+          git config --global user.email ci@example.invalid
+          git config --global user.name ci
+      - run: npm run test:e2e

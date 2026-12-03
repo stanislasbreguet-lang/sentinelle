@@ -15,6 +15,12 @@ export function show(dir, ref, file) {
   return r.code === 0 ? r.stdout : null
 }
 
+/** Subfolders of `folder` (relative to the project folder) on `ref`; [] when it does not exist. */
+export function listDir(dir, ref, folder) {
+  const r = run('git', ['-C', dir, 'ls-tree', '-d', '--name-only', `${ref}:./${folder}`])
+  return r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []
+}
+
 /** True when `dir` is a git repository or a folder inside one. */
 export function isRepo(dir) {
   return run('git', ['-C', dir, 'rev-parse', '--show-toplevel']).code === 0

@@ -1,3 +1,4 @@
 node_modules/
 .sentinelle-state/
 .DS_Store
+.wrangler/

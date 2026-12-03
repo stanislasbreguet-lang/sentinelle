@@ -50,11 +50,40 @@ const phpApp = project('phpapp', (dir) => {
   sh('composer', ['update', '--lock', '--no-install', '--no-interaction', '-q'], dir)
 })
 
-// pnpm: not audited by sentinelle, must say so; Node end of life still checked.
+// pnpm: a real lockfile with a vulnerable d3-color, read without pnpm; Node end of life checked too.
 const pnpmApp = project('pnpmapp', (dir) => {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'pnpmapp', private: true, dependencies: { 'd3-color': '3.0.1' } }))
-  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+  fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      d3-color:
+        specifier: 3.0.1
+        version: 3.0.1
+
+packages:
+
+  d3-color@3.0.1:
+    resolution: {integrity: sha512-6/SlHkDOBLyQSJ1j1Ghs82OIUXpKWlR0hCsw0XrLSQhuUPuCSmLQ1QPH98vpnQxMUQM2/gfAkUEWsupVpd9JGw==}
+    engines: {node: '>=12'}
+
+snapshots:
+
+  d3-color@3.0.1: {}
+`)
   fs.writeFileSync(path.join(dir, '.nvmrc'), '16\n')
+})
+
+// bun's old binary lockfile: not readable, must say so.
+const bunApp = project('bunapp', (dir) => {
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'bunapp', private: true, dependencies: { 'd3-color': '3.0.1' } }))
+  fs.writeFileSync(path.join(dir, 'bun.lockb'), Buffer.from([0x23, 0x21, 0x2f, 0x75, 0x00, 0x01]))
 })
 
 // npm workspaces, watched from a subfolder of the repository: the vulnerable dependency lives in a workspace.
@@ -89,10 +118,13 @@ const configFile = path.join(T, 'config.json')
 fs.writeFileSync(configFile, JSON.stringify({
   language: 'en',
   alerts: { desktop: { enabled: false } },
+  // Security news depend on stackalarm being installed: off, so every machine gets the same result.
+  checks: { news: { enabled: false } },
   projects: [
     { name: 'npmapp', path: npmApp.dir, repo: 'me/npmapp', branch: 'main' },
     { name: 'phpapp', path: phpApp.dir, repo: 'me/phpapp', branch: 'main' },
     { name: 'pnpmapp', path: pnpmApp.dir, repo: 'me/pnpmapp', branch: 'main' },
+    { name: 'bunapp', path: bunApp.dir, repo: 'me/bunapp', branch: 'main' },
     { name: 'mono', path: path.join(mono.dir, 'apps', 'web'), repo: 'me/mono', branch: 'main' },
   ],
 }))
@@ -112,8 +144,9 @@ try {
   check('Node.js 18 end of life (from .nvmrc)', /Node\.js 18: end of life since/.test(out))
   check('PHP 8.0 end of life (from composer.json)', /PHP 8\.0: end of life since/.test(out))
   check('fix announced for the three projects', (out.match(/\(dry run\) sentinelle\/fix-(npm|composer)/g) ?? []).length === 3)
-  check('pnpm: says it is not audited', /pnpmapp: pnpm-lock\.yaml/.test(out))
-  check('pnpm: Node.js 16 end of life still checked', /pnpmapp[\s\S]*Node\.js 16: end of life since/.test(out))
+  check('pnpm: vulnerability read from the lockfile, with the pnpm fix', /== pnpmapp[\s\S]*d3-color \(high\)[^\n]*pnpm audit --fix/.test(out))
+  check('pnpm: Node.js 16 end of life checked', /pnpmapp[\s\S]*Node\.js 16: end of life since/.test(out))
+  check('bun.lockb: says it cannot be read', /bunapp: bun\.lockb: binary lockfile/.test(out))
   check('workspace vulnerability reported in the monorepo', /== mono[\s\S]*d3-color \(high\)/.test(out))
   check('no gh write', !/create|comment/.test(ghCalls()))
   check('no branch pushed', !branches(npmApp.origin).includes('sentinelle/') && !branches(phpApp.origin).includes('sentinelle/'))
@@ -132,7 +165,7 @@ try {
   check('monorepo fix keeps the workspaces and locks d3-color 3.1+', Boolean(monoLock.packages['packages/a']) && monoLock.packages['node_modules/d3-color'].version.startsWith('3.1'))
   check('monorepo fix only touches the lockfile', sh('git', ['diff', '--name-only', 'main', 'sentinelle/fix-npm'], mono.origin).trim() === 'apps/web/package-lock.json')
   check('three fix pull requests opened', (ghCalls().match(/^pr create/gm) ?? []).length === 3)
-  check('four issues opened', (ghCalls().match(/^issue create/gm) ?? []).length === 4)
+  check('four issues opened, none for the project with nothing to report', (ghCalls().match(/^issue create/gm) ?? []).length === 4 && !/^issue create -R me\/bunapp /m.test(ghCalls()))
   check('the issue links the fix pull request', fs.readFileSync(`${ghLog}.bodies`, 'utf8').includes('Fix pull request: https://example.invalid/pull/2'))
 
   console.log('3. second run: nothing new')
