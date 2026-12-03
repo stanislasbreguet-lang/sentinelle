@@ -23,4 +23,4 @@ Point a test config at a throwaway state so your real alerts stay untouched: `SE
 
 1. Update `CHANGELOG.md` and the version in `package.json` and `claude-plugin/.claude-plugin/plugin.json`.
 2. Merge to `main`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The release workflow tests, publishes to npm with provenance, and creates the GitHub release from the changelog.
+3. The release workflow tests, publishes to npm with provenance (trusted publishing, no token), and creates the GitHub release from the changelog. A version already on npm is skipped.

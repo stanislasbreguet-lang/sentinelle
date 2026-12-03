@@ -22,7 +22,12 @@ jobs:
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       # Trusted publishing (no token): configured once on npmjs.com for this repository and workflow.
       - run: npm install -g npm@11
-      - run: npm publish
+      # The very first version is published by hand (trusted publishing needs the package to exist):
+      # a version already on npm is left as it is, and the GitHub release still gets made.
+      - name: Publish to npm
+        run: |
+          name=$(node -p "require('./package.json').name"); v="${GITHUB_REF_NAME#v}"
+          if npm view "$name@$v" version >/dev/null 2>&1; then echo "$name@$v is already on npm"; else npm publish; fi
       - name: GitHub release from the changelog
         env:
           GH_TOKEN: ${{ github.token }}
