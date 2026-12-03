@@ -6,7 +6,7 @@ Every release, newest first. Upgrading: `npm i -g sentinelle-cli@latest`, then `
 
 Published on npm as **`sentinelle-cli`** (the command is still `sentinelle`). Coming from a `github:` install: `npm rm -g sentinelle && npm i -g sentinelle-cli`.
 
-- pnpm (lockfile 6 to 9), yarn (1 and 2+) and bun (`bun.lock`) projects are audited: production packages read from the lockfile, workspaces included, checked against the npm registry advisories, without the tool installed. Same keys and settings as the npm check: changing package manager does not alert again. Each vulnerability says how to fix it with the project's tool; the fix pull request stays npm and Composer only.
+- pnpm (7 to 9 and later, lockfile 5.4 to 9), yarn (1 and 2+) and bun (`bun.lock`) projects are audited: production packages read from the lockfile, workspaces included, checked against the npm registry advisories, without the tool installed. Same keys and settings as the npm check: changing package manager does not alert again. Each vulnerability says how to fix it with the project's tool; the fix pull request stays npm and Composer only.
 - `bun.lockb` (binary) is still not read; the warning now gives the command that converts it.
 - `collector deploy` says whether the Cloudflare account has a paid plan: on the free plan, over-quota requests are refused, never billed.
 - README: a Costs section, every free tier and what happens over it.

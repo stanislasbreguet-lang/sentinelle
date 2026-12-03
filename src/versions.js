@@ -63,7 +63,7 @@ export function pinnedVersion(v) {
   return m ? m[1] : null
 }
 
-/** Full comparison, pre-releases included: 1.0.0-beta < 1.0.0. */
+/** Full comparison, pre-releases included: 1.0.0-beta.5 < 1.0.0-beta.10 < 1.0.0. */
 function compareFull(a, b) {
   const c = compare(a, b)
   if (c) return c
@@ -72,13 +72,44 @@ function compareFull(a, b) {
   if (x === y) return 0
   if (!x) return 1
   if (!y) return -1
-  return x < y ? -1 : 1
+  // Identifier by identifier, numbers by value and before words (semver).
+  const xs = x.split('.'), ys = y.split('.')
+  for (let i = 0; i < Math.max(xs.length, ys.length); i++) {
+    if (xs[i] === undefined) return -1
+    if (ys[i] === undefined) return 1
+    const nx = /^\d+$/.test(xs[i]), ny = /^\d+$/.test(ys[i])
+    if (nx && ny && Number(xs[i]) !== Number(ys[i])) return Number(xs[i]) - Number(ys[i])
+    if (nx !== ny) return nx ? -1 : 1
+    if (xs[i] !== ys[i]) return xs[i] < ys[i] ? -1 : 1
+  }
+  return 0
+}
+
+/** "^1.2.3", "~1.2.3", "1.2.x", "1.x", "1" as plain comparators; null when not one of those. */
+function expand(c) {
+  const m = c.match(/^([\^~]?)v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(-[\w.]+)?$/)
+  if (!m) return null
+  const [, op, M, mi, pa, pre = ''] = m
+  const wild = (p) => p === undefined || /^[xX*]$/.test(p)
+  if (wild(M)) return []
+  const ma = Number(M)
+  if (op === '^') {
+    const n = [ma, wild(mi) ? 0 : Number(mi), wild(pa) ? 0 : Number(pa)]
+    const upper = n[0] > 0 || wild(mi) ? `${n[0] + 1}.0.0` : n[1] > 0 || wild(pa) ? `0.${n[1] + 1}.0` : `0.0.${n[2] + 1}`
+    return [`>=${n.join('.')}${pre}`, `<${upper}-0`]
+  }
+  if (op === '~' || wild(mi) || wild(pa)) {
+    if (wild(mi)) return [`>=${ma}.0.0`, `<${ma + 1}.0.0-0`]
+    return [`>=${ma}.${mi}.${wild(pa) ? 0 : pa}${pre}`, `<${ma}.${Number(mi) + 1}.0-0`]
+  }
+  return null
 }
 
 /**
  * Whether `version` is in `range`, for the ranges advisories use: comparators joined by spaces
  * (">=2.0.0 <2.6.9", ">= 2.0.0 < 2.6.9"), alternatives with "||", "=x", a bare version, "*",
- * and "a - b". An unreadable range counts as matching: better a false alarm than a silent hole.
+ * x-ranges, "^" and "~", and "a - b". An unreadable range counts as matching: better a false
+ * alarm than a silent hole.
  */
 export function satisfies(version, range) {
   const r = String(range ?? '').trim()
@@ -86,10 +117,11 @@ export function satisfies(version, range) {
   return r.split('||').some((set) => {
     const s = set.trim().replace(/(<=|>=|<|>|=)\s+/g, '$1')
     const hyphen = s.match(/^(\S+)\s+-\s+(\S+)$/)
-    const comparators = hyphen ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`] : s.split(/\s+/)
+    const comparators = (hyphen ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`] : s.split(/\s+/)).flatMap((c) => expand(c) ?? [c])
     return comparators.every((c) => {
-      const m = c.match(/^(<=|>=|<|>|=)?v?(\d[\w.+-]*)$/)
-      if (!m) return c === '*' || c === ''
+      if (c === '' || c === '*') return true
+      const m = c.match(/^(<=|>=|<|>|=)?v?(\d+\.\d+\.\d+[\w.+-]*)$/)
+      if (!m) return true // unreadable: counts as matching
       const d = compareFull(version, m[2])
       return { '<': d < 0, '<=': d <= 0, '>': d > 0, '>=': d >= 0, '=': d === 0 }[m[1] ?? '=']
     })

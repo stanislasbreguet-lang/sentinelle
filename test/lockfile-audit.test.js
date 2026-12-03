@@ -91,3 +91,22 @@ test('an unreachable advisory service fails the check instead of reporting nothi
   const down = async () => ({ ok: false, status: 503, json: async () => ({}) })
   await assert.rejects(check(context(fixture('pnpm9'), down)), /503/)
 })
+
+test('advisory ranges: x-ranges, caret and tilde match, an unreadable range matches too', async () => {
+  const keys = async (vulnerable_versions) => {
+    const fetchImpl = async (url) => ({
+      ok: true, status: 200,
+      json: async () => (url.endsWith('/bulk') ? { lodash: [{ url: 'https://example.invalid/a', title: 't', severity: 'high', vulnerable_versions }] } : {}),
+    })
+    const r = await check(context(fixture('pnpm9'), fetchImpl, { majors: false }))
+    return r.items.filter((i) => i.section === 'audit').length
+  }
+  assert.equal(await keys('4.17.x'), 1)
+  assert.equal(await keys('^4.0.0'), 1)
+  assert.equal(await keys('~4.17.0'), 1)
+  assert.equal(await keys('4.x'), 1)
+  assert.equal(await keys('^5.0.0'), 0)
+  assert.equal(await keys('~4.16.0'), 0)
+  assert.equal(await keys('4.16.x'), 0)
+  assert.equal(await keys('>=banana'), 1)
+})

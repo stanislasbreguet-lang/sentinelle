@@ -108,3 +108,74 @@ test('a workspace package.json that cannot be read: all its dependencies count, 
   assert.ok(sorted(lock.packages).includes('minimist@1.2.0'))
   assert.equal(lock.partial, true)
 })
+
+test('pnpm 7 (lockfile 5.x): /name/version keys and _peers suffixes', () => {
+  const lock = readLockfile(fixture('pnpm5'))
+  assert.deepEqual(sorted(lock.packages), [...PRODUCTION, 'loose-envify@1.4.0', 'react-dom@18.2.0', 'react@18.2.0', 'scheduler@0.23.2', 'js-tokens@4.0.0'].sort())
+  assert.ok(sorted(lock.direct).includes('react-dom@18.2.0'))
+  assert.ok(!sorted(lock.packages).some((p) => p.includes('_')))
+})
+
+test('pnpm: git and tarball dependencies are left out, not read as name@version', () => {
+  const lock = readLockfile({
+    'pnpm-lock.yaml': `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      lodash:
+        specifier: github:user/lodash#abc123
+        version: https://codeload.github.com/user/lodash/tar.gz/abc123
+      mine:
+        specifier: git+ssh://git@github.com/me/mine.git
+        version: git+ssh://git@github.com/me/mine.git#0123abcd
+      ms:
+        specifier: 2.0.0
+        version: 2.0.0
+snapshots:
+  ms@2.0.0: {}
+`,
+  })
+  assert.deepEqual(sorted(lock.packages), ['ms@2.0.0'])
+})
+
+test('yarn 2+: a patched dependency (yarn patch) is read as the package it patches', () => {
+  const lock = readLockfile({
+    'package.json': JSON.stringify({ dependencies: { lodash: 'patch:lodash@npm%3A4.17.20#~/.yarn/patches/lodash.patch' } }),
+    'yarn.lock': `__metadata:
+  version: 8
+
+"app@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:."
+  dependencies:
+    lodash: "patch:lodash@npm%3A4.17.20#~/.yarn/patches/lodash.patch"
+  languageName: unknown
+  linkType: soft
+
+"lodash@npm:4.17.20":
+  version: 4.17.20
+  resolution: "lodash@npm:4.17.20"
+
+"lodash@patch:lodash@npm%3A4.17.20#~/.yarn/patches/lodash.patch":
+  version: 4.17.20
+  resolution: "lodash@patch:lodash@npm%3A4.17.20#~/.yarn/patches/lodash.patch::version=4.17.20&hash=abc"
+`,
+  })
+  assert.deepEqual(sorted(lock.packages), ['lodash@4.17.20'])
+  assert.deepEqual(sorted(lock.direct), ['lodash@4.17.20'])
+})
+
+test('bun: a scoped package nested dependency resolves to the top, not to a sibling in the scope', () => {
+  const lock = readLockfile({
+    'bun.lock': JSON.stringify({
+      lockfileVersion: 1,
+      workspaces: { '': { name: 'app', dependencies: { '@babel/core': '7.0.0' } } },
+      packages: {
+        '@babel/core': ['@babel/core@7.0.0', '', { dependencies: { types: '1.0.0' } }, 'sha'],
+        '@babel/types': ['@babel/types@7.0.0', '', {}, 'sha'],
+        types: ['types@1.0.0', '', {}, 'sha'],
+      },
+    }),
+  })
+  assert.deepEqual(sorted(lock.packages), ['@babel/core@7.0.0', 'types@1.0.0'])
+})

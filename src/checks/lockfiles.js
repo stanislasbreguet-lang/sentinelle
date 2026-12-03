@@ -92,17 +92,33 @@ function walk(roots, depsOf, toPackage) {
 
 function pnpm(text) {
   const lock = parseYaml(text)
-  // pnpm 9 keeps the graph in `snapshots`; pnpm 6-8 in `packages`, with a leading "/".
+  // pnpm 9 keeps the graph in `snapshots` ("name@1.0.0(peer@2)"); pnpm 6-8 in `packages`
+  // ("/name@1.0.0(peer@2)"); pnpm 7 and older (lockfile 5) as "/name/1.0.0_peer@2".
   const graph = lock.snapshots ?? lock.packages ?? {}
-  const v6 = !lock.snapshots
+  const format = lock.snapshots ? 9 : parseFloat(lock.lockfileVersion) < 6 ? 5 : 6
   const importers = lock.importers ?? { '.': lock }
+  const peers = (v) => (format === 5 ? String(v).replace(/_.*$/, '') : stripPeers(v))
+  /** Graph key of a dependency, or null for links, git and tarballs (no registry version to check). */
   const id = (name, version) => {
     const v = String(version?.version ?? version)
-    if (v.startsWith('link:') || v.startsWith('file:')) return null
-    // An alias ("npm:other@1.0.0" in 6-8, "other@1.0.0" in 9) names the real package.
-    // The peers suffix ("15.1.0(react@19.0.0)") has an "@" too: look for the alias before it.
-    const real = stripPeers(v).includes('@', 1) ? v.replace(/^\//, '') : `${name}@${v}`
-    return v6 ? `/${real}` : real
+    const bare = peers(v)
+    if (format === 5) {
+      // An alias names the real package: "/other/1.0.0".
+      if (bare.startsWith('/')) return /^\/(@[^/]+\/)?[^/@]+\/\d/.test(bare) ? v : null
+      return /^\d/.test(bare) ? `/${name}/${v}` : null
+    }
+    // An alias ("other@1.0.0", "/other@1.0.0"); the peers suffix has an "@" too, hence `bare`.
+    if (bare.includes('@', 1) && !bare.includes(':')) {
+      return /@\d[^@]*$/.test(bare) ? (format === 9 ? v.replace(/^\//, '') : `/${v.replace(/^\//, '')}`) : null
+    }
+    if (!/^\d/.test(bare)) return null
+    return format === 9 ? `${name}@${v}` : `/${name}@${v}`
+  }
+  const toPackage = (key) => {
+    const k = peers(key).replace(/^\//, '')
+    if (format !== 5) return nameAt(k)
+    const slash = k.lastIndexOf('/')
+    return slash > 0 ? { name: k.slice(0, slash), version: k.slice(slash + 1) } : null
   }
   const prodRoots = [], direct = []
   for (const importer of Object.values(importers)) {
@@ -111,7 +127,7 @@ function pnpm(text) {
         const key = id(name, version)
         if (!key) continue
         if (group !== 'devDependencies') prodRoots.push(key)
-        const p = nameAt(stripPeers(key.replace(/^\//, '')))
+        const p = toPackage(key)
         if (p) direct.push(p)
       }
     }
@@ -120,7 +136,6 @@ function pnpm(text) {
     const node = graph[key] ?? {}
     return Object.entries({ ...(node.dependencies ?? {}), ...(node.optionalDependencies ?? {}) }).map(([n, v]) => id(n, v))
   }
-  const toPackage = (key) => nameAt(stripPeers(key.replace(/^\//, '')))
   return { manager: 'pnpm', partial: false, packages: unique(walk(prodRoots, depsOf, toPackage)), direct: unique(direct) }
 }
 
@@ -232,8 +247,10 @@ function yarnBerry(text, pkgJson, { read } = {}) {
   const isWorkspace = (d) => d.includes('@workspace:')
   const toPackage = (d) => {
     const e = entries.get(d)
-    if (!e?.version || isWorkspace(d) || !String(e.resolution ?? d).includes('@npm:')) return null
-    return { name: descriptorName(String(e.resolution ?? d)), version: String(e.version) }
+    // A patched package ("x@patch:x@npm%3A1.0.0#…") is the registry package it patches.
+    const resolution = String(e?.resolution ?? d).replace(/^.+?@patch:/, '').replace(/%3A/gi, ':').replace(/#.*$/, '')
+    if (!e?.version || isWorkspace(d) || !resolution.includes('@npm:')) return null
+    return { name: descriptorName(resolution), version: String(e.version) }
   }
   // A workspace reached as a dependency is not walked: its production dependencies are roots already.
   const depsOf = (d) => isWorkspace(d) ? [] : Object.entries(entries.get(d)?.dependencies ?? {}).map(([n, r]) => descriptor(n, String(r)))
@@ -285,8 +302,14 @@ export function parseLooseJson(text) {
 function bun(text) {
   const lock = parseLooseJson(text)
   const packages = lock.packages ?? {}
+  // "@scope/a/b" is two packages, "@scope/a" then "b": a scope stays with its name.
+  const segments = (path) => (path ? path.split('/') : []).reduce((out, p) => {
+    if (out.length && out.at(-1).startsWith('@') && !out.at(-1).includes('/')) out[out.length - 1] += `/${p}`
+    else out.push(p)
+    return out
+  }, [])
   const resolve = (from, name) => {
-    const parts = from ? from.split('/') : []
+    const parts = segments(from)
     for (let i = parts.length; i >= 0; i--) {
       const key = [...parts.slice(0, i), name].join('/')
       if (packages[key]) return key

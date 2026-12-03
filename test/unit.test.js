@@ -292,3 +292,10 @@ test('collector: a paid Cloudflare subscription is named, the free plan is not',
   assert.deepEqual(paidPlans({ success: true, result: [{ price: 5, state: 'Paid', rate_plan: { public_name: 'Workers Paid' } }] }), ['Workers Paid'])
   assert.equal(paidPlans({ success: false, errors: [{ message: 'denied' }] }), null, 'unknown, not free')
 })
+
+test('satisfies: pre-release identifiers compare part by part (beta.10 after beta.5)', async () => {
+  const { satisfies } = await import('../src/versions.js')
+  assert.equal(satisfies('1.0.0-beta.10', '<1.0.0-beta.5'), false)
+  assert.equal(satisfies('1.0.0-beta.2', '<1.0.0-beta.5'), true)
+  assert.equal(satisfies('1.0.0-beta.10', '<1.0.0'), true)
+})
