@@ -118,6 +118,8 @@ const configFile = path.join(T, 'config.json')
 fs.writeFileSync(configFile, JSON.stringify({
   language: 'en',
   alerts: { desktop: { enabled: false } },
+  // Security news depend on stackalarm being installed: off, so every machine gets the same result.
+  checks: { news: { enabled: false } },
   projects: [
     { name: 'npmapp', path: npmApp.dir, repo: 'me/npmapp', branch: 'main' },
     { name: 'phpapp', path: phpApp.dir, repo: 'me/phpapp', branch: 'main' },
@@ -163,7 +165,7 @@ try {
   check('monorepo fix keeps the workspaces and locks d3-color 3.1+', Boolean(monoLock.packages['packages/a']) && monoLock.packages['node_modules/d3-color'].version.startsWith('3.1'))
   check('monorepo fix only touches the lockfile', sh('git', ['diff', '--name-only', 'main', 'sentinelle/fix-npm'], mono.origin).trim() === 'apps/web/package-lock.json')
   check('three fix pull requests opened', (ghCalls().match(/^pr create/gm) ?? []).length === 3)
-  check('five issues opened (one per project)', (ghCalls().match(/^issue create/gm) ?? []).length === 5)
+  check('four issues opened, none for the project with nothing to report', (ghCalls().match(/^issue create/gm) ?? []).length === 4 && !/^issue create -R me\/bunapp /m.test(ghCalls()))
   check('the issue links the fix pull request', fs.readFileSync(`${ghLog}.bodies`, 'utf8').includes('Fix pull request: https://example.invalid/pull/2'))
 
   console.log('3. second run: nothing new')
