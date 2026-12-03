@@ -1,0 +1,45 @@
+name: install-test
+# Installs the package published on npm on a fresh machine and goes through what a newcomer does
+# (test/install.sh). After each release, every Monday, and on demand.
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version on npm (default: latest)'
+        required: false
+  pull_request:
+    paths: [test/install.sh, .github/workflows/install-test.yml]
+permissions:
+  contents: read
+jobs:
+  install:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # Only the script: the package under test comes from npm.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: test/install.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Version to test
+        id: v
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          INPUT: ${{ github.event.inputs.version }}
+        run: |
+          if [ -n "$TAG" ]; then echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          else echo "version=${INPUT:-latest}" >> "$GITHUB_OUTPUT"; fi
+      - run: bash test/install.sh "${{ steps.v.outputs.version }}"
