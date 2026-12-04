@@ -1,15 +1,28 @@
-import { getSecret } from '../secrets.js'
+import { getSecret } from '../secrets.ts'
+import type { CheckContext, CheckResult, Item, Translate } from '../types.ts'
 
 // Production errors kept by the collector (collector/), last 30 days. Only error
 // fingerprints never seen before are new. The collector already pushed an instant
 // alert for them when Telegram is set up there; this check files them in the issue.
 
-export const applies = (ctx) => Boolean(ctx.project.errors && ctx.config.collector?.url)
+/** One error row from the collector, the fields read. */
+export interface ErrorRow {
+  fingerprint: string
+  type: string
+  message?: string | null
+  page?: string | null
+  count: number
+  first_seen: number
+  release?: string | null
+  stack?: string | null
+}
 
-const clean = (s) => String(s ?? '').replace(/[`\n\r]/g, ' ').slice(0, 300)
+export const applies = (ctx: CheckContext): boolean => Boolean(ctx.project.errors && ctx.config.collector?.url)
 
-export function toItems(rows, t, language) {
-  const date = (ms) =>
+const clean = (s: unknown): string => String(s ?? '').replace(/[`\n\r]/g, ' ').slice(0, 300)
+
+export function toItems(rows: ErrorRow[], t: Translate, language: string): Item[] {
+  const date = (ms: number) =>
     new Date(ms).toLocaleString(language === 'fr' ? 'fr-FR' : 'en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   return rows.map((r) => {
     const frame = String(r.stack ?? '').split('\n').map((l) => l.trim()).find((l) => /\.(m?js|tsx?|php)\b/.test(l))
@@ -29,7 +42,7 @@ export function toItems(rows, t, language) {
   })
 }
 
-export async function check(ctx) {
+export async function check(ctx: CheckContext): Promise<CheckResult> {
   const { url, readSecret } = ctx.config.collector
   const token = getSecret(readSecret)
   if (!token) throw new Error(`collector read token missing (secret "${readSecret}")`)
@@ -39,5 +52,5 @@ export async function check(ctx) {
   })
   if (!res.ok) throw new Error(`collector answered ${res.status}`)
   // Accumulate: an error that drops out of the collector's window must not come back as new.
-  return { items: toItems(await res.json(), ctx.t, ctx.config.language), accumulate: true }
+  return { items: toItems((await res.json()) as ErrorRow[], ctx.t, ctx.config.language), accumulate: true }
 }

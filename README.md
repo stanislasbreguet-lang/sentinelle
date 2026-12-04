@@ -22,7 +22,7 @@ Alerts go to a GitHub issue per repository (new items as comments), a desktop no
 
 ## Install
 
-Node 20 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
+Node 22 or newer, `git`, and [`gh`](https://cli.github.com) logged in for issues and pull requests.
 
 ```sh
 npm i -g sentinelle-cli            # the command is `sentinelle`
@@ -44,7 +44,7 @@ No machine on every day? See [templates/github-actions.yml](templates/github-act
 
 ## Config
 
-One file per user, the single list of watched projects: `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` to override). Only what you change needs to be there; everything else has a default (see `src/config.js`).
+One file per user, the single list of watched projects: `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` to override). Only what you change needs to be there; everything else has a default (see `src/config.ts`).
 
 ```json
 {

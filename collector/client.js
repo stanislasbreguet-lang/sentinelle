@@ -7,14 +7,27 @@
 //   report(error)
 
 /**
+ * The browser globals used below, typed by hand (the type check does not load the DOM library).
+ * `error` and `reason` are whatever was thrown, hence `any`.
+ * @typedef {object} BrowserWindow
+ * @property {{ pathname: string }} location
+ * @property {{
+ *   (type: 'error', listener: (e: { error?: any, message?: string }) => void): void,
+ *   (type: 'unhandledrejection', listener: (e: { reason?: any }) => void): void,
+ * }} addEventListener
+ */
+
+/**
  * @param {{ url: string, release?: string, max?: number }} options
  * @returns {(err: unknown) => void} reports an error you caught yourself
  */
 export function watchErrors({ url, release = '', max = 5 } = /** @type {any} */ ({})) {
+  const window = /** @type {{ window?: BrowserWindow }} */ (globalThis).window
   if (typeof window === 'undefined' || !url) return () => {}
   let sent = 0
   const seen = new Set()
 
+  /** @type {(type: string, message: unknown, stack: unknown) => void} */
   const send = (type, message, stack) => {
     const key = type + String(message)
     if (sent >= max || seen.has(key)) return
@@ -24,7 +37,7 @@ export function watchErrors({ url, release = '', max = 5 } = /** @type {any} */ 
       type,
       message: String(message ?? '').slice(0, 300),
       stack: String(stack ?? '').slice(0, 2000),
-      page: location.pathname,
+      page: window.location.pathname,
       release: String(release).slice(0, 40),
     })
     try {
@@ -43,5 +56,5 @@ export function watchErrors({ url, release = '', max = 5 } = /** @type {any} */ 
     send('rejection', r?.message ?? r, r?.stack)
   })
 
-  return (err) => send('error', err?.message ?? err, err?.stack)
+  return (/** @type {any} */ err) => send('error', err?.message ?? err, err?.stack)
 }

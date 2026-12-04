@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { run } from './exec.js'
-import { configPath, expand } from './paths.js'
+import { run } from './exec.ts'
+import { configPath, expand } from './paths.ts'
 
 // Secrets are referenced by name in the config, never stored in it.
 // Lookup order: environment variable SENTINELLE_SECRET_<NAME>, then the OS keychain
@@ -9,12 +9,12 @@ import { configPath, expand } from './paths.js'
 // (name=value lines, chmod 600) for machines without a keychain: servers, WSL, containers.
 // The scheduled jobs do not inherit the shell's environment: the file is what they read there.
 
-const envName = (name) => 'SENTINELLE_SECRET_' + name.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+const envName = (name: string): string => 'SENTINELLE_SECRET_' + name.toUpperCase().replace(/[^A-Z0-9]/g, '_')
 
-export const secretsFile = () =>
+export const secretsFile = (): string =>
   process.env.SENTINELLE_SECRETS_FILE ? path.resolve(expand(process.env.SENTINELLE_SECRETS_FILE)) : path.join(path.dirname(configPath()), 'secrets.env')
 
-export function readSecretsFile(file, name) {
+export function readSecretsFile(file: string, name: string): string {
   if (!fs.existsSync(file)) return ''
   if (process.platform !== 'win32' && (fs.statSync(file).mode & 0o077)) {
     throw new Error(`${file} can be read by other users: chmod 600 ${file}`)
@@ -26,7 +26,7 @@ export function readSecretsFile(file, name) {
   return ''
 }
 
-export function writeSecretsFile(file, name, value) {
+export function writeSecretsFile(file: string, name: string, value: string): void {
   if (/[\n=]/.test(name) || /\n/.test(value)) throw new Error('a secret name or value cannot contain a line break')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const kept = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((l) => l && l.slice(0, l.indexOf('=')).trim() !== name) : []
@@ -36,7 +36,7 @@ export function writeSecretsFile(file, name, value) {
 
 const hasSecretTool = () => process.platform === 'linux' && run('secret-tool', ['--version']).code !== null
 
-export function getSecret(name) {
+export function getSecret(name: string | undefined): string {
   if (!name) return ''
   const fromEnv = process.env[envName(name)]
   if (fromEnv) return fromEnv.trim()
@@ -52,10 +52,10 @@ export function getSecret(name) {
 }
 
 /** Stores a secret where getSecret finds it; returns where. */
-export function setSecret(name, value) {
+export function setSecret(name: string, value: string): string {
   if (process.platform === 'darwin') {
     // Through `security -i` on stdin: the value never shows in the process list.
-    const q = (x) => `"${String(x).replace(/["\\]/g, '\\$&')}"`
+    const q = (x: string) => `"${String(x).replace(/["\\]/g, '\\$&')}"`
     const r = run('security', ['-i'], { input: `add-generic-password -U -s ${q(name)} -a sentinelle -w ${q(value)}\n` })
     if (r.code !== 0) throw new Error(`keychain: ${r.stderr}`)
     return 'macOS Keychain'

@@ -3,9 +3,10 @@ import path from 'node:path'
 
 export const home = () => process.env.HOME || os.homedir()
 
-export const expand = (p) => (typeof p === 'string' && p.startsWith('~') ? path.join(home(), p.slice(1)) : p)
+// The typeof check stays: config values come from JSON and validate() does not type every field.
+export const expand = (p: string): string => (typeof p === 'string' && p.startsWith('~') ? path.join(home(), p.slice(1)) : p)
 
-export const contract = (p) => (p.startsWith(home() + path.sep) ? '~' + p.slice(home().length) : p)
+export const contract = (p: string): string => (p.startsWith(home() + path.sep) ? '~' + p.slice(home().length) : p)
 
 const isWindows = () => process.platform === 'win32'
 
@@ -15,7 +16,7 @@ export function configPath() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(home(), '.config'), 'sentinelle', 'config.json')
 }
 
-export function stateDir(config = {}) {
+export function stateDir(config: { stateDir?: string } = {}): string {
   if (process.env.SENTINELLE_STATE) return path.resolve(expand(process.env.SENTINELLE_STATE))
   if (config.stateDir) return path.resolve(expand(config.stateDir))
   if (isWindows()) return path.join(process.env.LOCALAPPDATA || path.join(home(), 'AppData', 'Local'), 'sentinelle')
@@ -23,7 +24,7 @@ export function stateDir(config = {}) {
 }
 
 /** True when `child` is `parent` or inside it. */
-export function isInside(child, parent) {
+export function isInside(child: string, parent: string): boolean {
   const rel = path.relative(path.resolve(expand(parent)), path.resolve(expand(child)))
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }

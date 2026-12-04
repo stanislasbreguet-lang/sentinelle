@@ -1,39 +1,39 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { run, must } from './exec.js'
+import { run, must } from './exec.ts'
 
 // Sentinelle reads the deployed branch (origin/<branch>), never the working copy,
 // and never checks anything out: the developer's folder is left untouched.
 
-export function fetchBranch(dir, branch) {
+export function fetchBranch(dir: string, branch: string): boolean {
   return run('git', ['-C', dir, 'fetch', '-q', 'origin', branch]).code === 0
 }
 
-export function show(dir, ref, file) {
+export function show(dir: string, ref: string, file: string): string | null {
   // ./ : relative to the project folder, which may be a subfolder of the repository.
   const r = run('git', ['-C', dir, 'show', `${ref}:./${file}`])
   return r.code === 0 ? r.stdout : null
 }
 
 /** Subfolders of `folder` (relative to the project folder) on `ref`; [] when it does not exist. */
-export function listDir(dir, ref, folder) {
+export function listDir(dir: string, ref: string, folder: string): string[] {
   const r = run('git', ['-C', dir, 'ls-tree', '-d', '--name-only', `${ref}:./${folder}`])
   return r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []
 }
 
 /** True when `dir` is a git repository or a folder inside one. */
-export function isRepo(dir) {
+export function isRepo(dir: string): boolean {
   return run('git', ['-C', dir, 'rev-parse', '--show-toplevel']).code === 0
 }
 
-export function remoteRepo(dir) {
+export function remoteRepo(dir: string): string {
   const r = run('git', ['-C', dir, 'remote', 'get-url', 'origin'])
   if (r.code !== 0) return ''
   const m = r.stdout.trim().match(/github\.com[:/](.+?)(\.git)?$/)
   return m ? m[1] : ''
 }
 
-export function defaultBranch(dir) {
+export function defaultBranch(dir: string): string {
   const r = run('git', ['-C', dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
   if (r.code === 0) return r.stdout.trim().replace(/^origin\//, '')
   // origin/HEAD is often unset (repo created with git init, then pushed): take the first
@@ -50,7 +50,7 @@ export function defaultBranch(dir) {
  * and force-pushes it to `branch`. Returns 'unchanged' when the remote branch
  * already holds the same tree, else 'pushed'.
  */
-export function pushFiles({ dir, baseRef, branch, files, message, tmp }) {
+export function pushFiles({ dir, baseRef, branch, files, message, tmp }: { dir: string; baseRef: string; branch: string; files: Record<string, string>; message: string; tmp: string }): 'pushed' | 'unchanged' {
   const env = { GIT_INDEX_FILE: path.join(tmp, 'sentinelle-index') }
   const prefix = must('git', ['-C', dir, 'rev-parse', '--show-prefix']).trim()
   must('git', ['-C', dir, 'read-tree', baseRef], { env })
@@ -75,7 +75,7 @@ export function pushFiles({ dir, baseRef, branch, files, message, tmp }) {
   return 'pushed'
 }
 
-export function repoVisibility(repo) {
+export function repoVisibility(repo: string): string {
   const r = run('gh', ['repo', 'view', repo, '--json', 'visibility', '--jq', '.visibility'])
   return r.code === 0 ? r.stdout.trim() : ''
 }

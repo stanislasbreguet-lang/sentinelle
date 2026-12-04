@@ -2,10 +2,12 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { save } from '../config.js'
-import { stateDir } from '../paths.js'
-import { run } from '../exec.js'
-import { getSecret, setSecret } from '../secrets.js'
+import { save } from '../config.ts'
+import { stateDir } from '../paths.ts'
+import { run } from '../exec.ts'
+import { getSecret, setSecret } from '../secrets.ts'
+import type { RunOptions } from '../exec.ts'
+import type { CommandResult, Config, LoadedConfig } from '../types.ts'
 
 // Deploys the error collector on the Cloudflare account wrangler is logged into (free plan):
 // D1 database, schema, Worker, tokens. Allowed origins come from the projects with "errors": true.
@@ -14,8 +16,8 @@ import { getSecret, setSecret } from '../secrets.js'
 const WRANGLER = ['-y', 'wrangler@4.168.0']
 const SOURCE = fileURLToPath(new URL('../../collector/', import.meta.url))
 
-export function origins(config) {
-  const out = {}
+export function origins(config: Config): Record<string, string> {
+  const out: Record<string, string> = {}
   for (const p of config.projects) {
     if (p.enabled === false || !p.errors || !p.url) continue
     const u = new URL(p.url)
@@ -28,13 +30,13 @@ export function origins(config) {
   return out
 }
 
-function wrangler(args, opts = {}) {
+function wrangler(args: string[], opts: RunOptions = {}): CommandResult {
   return run('npx', [...WRANGLER, ...args], { timeout: 300_000, ...opts })
 }
 
 // A token missing here while the Worker already has one: another machine deployed it.
 // Making a new one would cut off every app that sends errors with the current one.
-function ensureToken(name, deployedSecrets, workerKey) {
+function ensureToken(name: string, deployedSecrets: string[], workerKey: string): string {
   let value = getSecret(name)
   if (!value) {
     if (deployedSecrets.includes(workerKey)) {
@@ -50,16 +52,29 @@ function ensureToken(name, deployedSecrets, workerKey) {
  * Names of the paid subscriptions in a Cloudflare /subscriptions answer: [] on the free plan,
  * null when the answer says nothing (no access, error).
  */
-export function paidPlans(answer) {
+// The fields read from Cloudflare and wrangler JSON answers.
+export interface CloudflareSubscriptions {
+  success?: boolean
+  result?: { price?: number | string; rate_plan?: { public_name?: string; id?: string } }[]
+}
+interface WranglerWhoami {
+  accounts?: { id: string }[]
+}
+interface WranglerD1 {
+  name: string
+  uuid?: string
+}
+
+export function paidPlans(answer: CloudflareSubscriptions | null | undefined): string[] | null {
   if (!answer?.success || !Array.isArray(answer.result)) return null
   return answer.result.filter((s) => Number(s.price) > 0).map((s) => s.rate_plan?.public_name || s.rate_plan?.id || 'paid plan')
 }
 
 // On the free plan, Cloudflare stops what goes over its quotas instead of billing it: that is
 // what makes the collector free. A paid subscription changes that, so deploy says it.
-export async function planNotice(work, log) {
+export async function planNotice(work: string, log: (message: string) => void): Promise<void> {
   try {
-    const who = JSON.parse(wrangler(['whoami', '--json'], { cwd: work }).stdout)
+    const who: WranglerWhoami = JSON.parse(wrangler(['whoami', '--json'], { cwd: work }).stdout)
     const token = wrangler(['auth', 'token'], { cwd: work }).stdout.trim().split('\n').at(-1)
     const accounts = who.accounts ?? []
     const account = process.env.CLOUDFLARE_ACCOUNT_ID || (accounts.length === 1 ? accounts[0].id : null)
@@ -68,7 +83,7 @@ export async function planNotice(work, log) {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15_000),
     })
-    const paid = paidPlans(await res.json())
+    const paid = paidPlans((await res.json()) as CloudflareSubscriptions)
     if (paid === null) throw new Error()
     if (paid.length) log(`Cloudflare: this account has ${paid.join(', ')}. Usage beyond the included quotas is billed; the collector keeps its own usage low (rate limit, caps), but it is no longer free by construction.`)
     else log('Cloudflare: free plan. Over its quotas, requests are refused, never billed.')
@@ -77,7 +92,7 @@ export async function planNotice(work, log) {
   }
 }
 
-export async function deploy(config, log = console.log) {
+export async function deploy(config: LoadedConfig, log: (message: string) => void = console.log): Promise<{ url: string; origins: Record<string, string>; telegram: boolean }> {
   const c = config.collector
   for (const p of config.projects) {
     if (p.enabled !== false && p.errors && !p.url) log(`${p.name}: no url, so the collector will refuse its reports (sentinelle add <dir> --url <production url>).`)
@@ -99,8 +114,8 @@ export async function deploy(config, log = console.log) {
   if (!c.d1Id) {
     // Already there (config lost, second machine): reuse it.
     const list = wrangler(['d1', 'list', '--json'], { cwd: work })
-    let existing
-    try { existing = JSON.parse(list.stdout).find((d) => d.name === dbName)?.uuid } catch { /* create below */ }
+    let existing: string | undefined
+    try { existing = (JSON.parse(list.stdout) as WranglerD1[]).find((d) => d.name === dbName)?.uuid } catch { /* create below */ }
     if (existing) {
       c.d1Id = existing
       log(`D1 database ${dbName} found`)
@@ -132,14 +147,14 @@ export async function deploy(config, log = console.log) {
 
   // Must be known for sure: guessing "none" would replace the tokens the apps use.
   const listed = wrangler(['secret', 'list', '--format', 'json'], { cwd: work })
-  let deployedSecrets
+  let deployedSecrets: string[]
   try {
     if (listed.code !== 0) throw new Error()
-    deployedSecrets = JSON.parse(listed.stdout.slice(listed.stdout.indexOf('['))).map((s) => s.name)
+    deployedSecrets = (JSON.parse(listed.stdout.slice(listed.stdout.indexOf('['))) as { name: string }[]).map((s) => s.name)
   } catch {
     throw new Error(`cannot list the collector's secrets, so its tokens are left as they are: ${(listed.stderr || listed.stdout).slice(0, 300)}`)
   }
-  const secrets = { READ_TOKEN: ensureToken(c.readSecret, deployedSecrets, 'READ_TOKEN'), WRITE_TOKEN: ensureToken(c.writeSecret, deployedSecrets, 'WRITE_TOKEN') }
+  const secrets: Record<string, string> = { READ_TOKEN: ensureToken(c.readSecret, deployedSecrets, 'READ_TOKEN'), WRITE_TOKEN: ensureToken(c.writeSecret, deployedSecrets, 'WRITE_TOKEN') }
   const tg = config.alerts.telegram
   const tgToken = getSecret(tg.tokenSecret), tgChat = getSecret(tg.chatSecret)
   if (tgToken && tgChat) Object.assign(secrets, { TELEGRAM_TOKEN: tgToken, TELEGRAM_CHAT: tgChat })

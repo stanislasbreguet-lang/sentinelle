@@ -2,15 +2,26 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { home } from '../paths.js'
-import { run } from '../exec.js'
+import { home } from '../paths.ts'
+import { run } from '../exec.ts'
+import type { Config } from '../types.ts'
 
 // Runs sentinelle on this machine: once a day (all checks) and every N minutes (errors).
 // macOS: two launchd agents. Linux: two systemd user timers, or cron when systemd is absent.
 
-const CLI = fileURLToPath(new URL('../../bin/sentinelle.js', import.meta.url))
+const CLI = fileURLToPath(new URL(`../../bin/sentinelle${path.extname(import.meta.url)}`, import.meta.url))
 
-function jobs(config) {
+/** One scheduled run: a daily time (hour, minute) or a period in minutes (every). */
+export interface Job {
+  id: string
+  args: string[]
+  hour?: number
+  minute?: number
+  every?: number
+  env: Record<string, string | undefined>
+}
+
+function jobs(config: Config): Job[] {
   const [hour, minute] = String(config.schedule.daily || '08:37').split(':').map(Number)
   // PATH so npm, gh and composer resolve; the session bus so secret-tool and notify-send work on Linux;
   // the SSH agent so git can fetch over SSH. Secrets are never copied here: the jobs read the
@@ -23,16 +34,16 @@ function jobs(config) {
   ].map((j) => ({ ...j, env }))
 }
 
-function guardInstall() {
+function guardInstall(): void {
   if (CLI.includes(`${path.sep}_npx${path.sep}`)) {
     throw new Error('sentinelle runs from the npx cache, which can be wiped. Install it first: npm i -g sentinelle-cli')
   }
 }
 
-const label = (config, id) => `${config.schedule.label || 'io.github.sentinelle'}.${id}`
-const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const label = (config: Config, id: string): string => `${config.schedule.label || 'io.github.sentinelle'}.${id}`
+const xml = (s: string | undefined): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
-function plist(config, job, logDir) {
+function plist(config: Config, job: Job, logDir: string): string {
   const args = [process.execPath, CLI, ...job.args].map((a) => `<string>${xml(a)}</string>`).join('')
   const when = job.every
     ? `<key>StartInterval</key><integer>${job.every * 60}</integer>`
@@ -57,24 +68,24 @@ const agentsDir = () => path.join(home(), 'Library', 'LaunchAgents')
 const unitsDir = () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), '.config'), 'systemd', 'user')
 const hasSystemd = () => run('systemctl', ['--user', 'show-environment']).code === 0
 const CRON_MARK = '# sentinelle'
-const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
+const shq = (s: string | undefined): string => `'${String(s).replace(/'/g, `'\\''`)}'`
 // systemd expands %x specifiers in unit files: a literal % is %%.
-const sdq = (s) => `"${String(s).replace(/["\\]/g, '\\$&').replace(/%/g, '%%')}"`
+const sdq = (s: string): string => `"${String(s).replace(/["\\]/g, '\\$&').replace(/%/g, '%%')}"`
 
-export function systemdService(job, node = process.execPath, cli = CLI) {
+export function systemdService(job: Job, node: string = process.execPath, cli: string = CLI): string {
   const env = Object.entries(job.env).map(([k, v]) => `Environment=${sdq(`${k}=${v}`)}`).join('\n')
   return `[Unit]\nDescription=sentinelle ${job.id}\n\n[Service]\nType=oneshot\nNice=10\n${env}\nExecStart=${sdq(node)} ${sdq(cli)} ${job.args.join(' ')}\n`
 }
 
 // cron reads an unescaped % as a newline.
-export function cronLine(job, logDir, node = process.execPath, cli = CLI) {
-  const q = (s) => shq(s).replace(/%/g, '\\%')
+export function cronLine(job: Job, logDir: string, node: string = process.execPath, cli: string = CLI): string {
+  const q = (s: string | undefined) => shq(s).replace(/%/g, '\\%')
   const when = !job.every ? `${job.minute} ${job.hour} * * *` : job.every >= 60 ? `0 */${Math.max(1, Math.round(job.every / 60))} * * *` : `*/${job.every} * * * *`
   const env = Object.entries(job.env).map(([k, v]) => `${k}=${q(v)}`).join(' ')
   return `${when} ${env} ${q(node)} ${q(cli)} ${job.args.join(' ')} >> ${q(path.join(logDir, `${job.id}.log`))} 2>&1 ${CRON_MARK}`
 }
 
-export function install(config, logDir) {
+export function install(config: Config, logDir: string): string {
   guardInstall()
   fs.mkdirSync(logDir, { recursive: true })
   const uid = process.getuid?.()
@@ -113,7 +124,7 @@ export function install(config, logDir) {
   throw new Error('No scheduler support on this system: use the GitHub Actions template (templates/github-actions.yml).')
 }
 
-export function uninstall(config) {
+export function uninstall(config: Config): void {
   if (process.platform === 'darwin') {
     for (const job of jobs(config)) {
       run('launchctl', ['bootout', `gui/${process.getuid?.()}/${label(config, job.id)}`])
@@ -130,7 +141,7 @@ export function uninstall(config) {
   }
 }
 
-export function status(config) {
+export function status(config: Config): string[] {
   if (process.platform === 'darwin') {
     return jobs(config).map((j) => {
       const r = run('launchctl', ['print', `gui/${process.getuid?.()}/${label(config, j.id)}`])

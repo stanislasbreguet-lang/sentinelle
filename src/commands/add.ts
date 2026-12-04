@@ -1,10 +1,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { refusal, save } from '../config.js'
-import { contract, expand } from '../paths.js'
-import { defaultBranch, isRepo, remoteRepo } from '../git.js'
+import { refusal, save } from '../config.ts'
+import { contract, expand } from '../paths.ts'
+import { defaultBranch, isRepo, remoteRepo } from '../git.ts'
+import type { LoadedConfig, Project } from '../types.ts'
 
-export function add(config, dirArg, { url, name, branch, errors = false } = {}) {
+export interface AddOptions {
+  url?: string
+  name?: string
+  branch?: string
+  errors?: boolean
+}
+
+export function add(config: LoadedConfig, dirArg: string, { url, name, branch, errors = false }: AddOptions = {}): { project: Project; created: boolean } {
   const dir = path.resolve(expand(dirArg))
   if (!fs.existsSync(dir)) throw new Error(`${dir} does not exist`)
   if (!isRepo(dir)) throw new Error(`${dir} is not in a git repository`)
@@ -39,7 +47,7 @@ export function add(config, dirArg, { url, name, branch, errors = false } = {}) 
   return { project, created: true }
 }
 
-export function remove(config, name) {
+export function remove(config: LoadedConfig, name: string): Project {
   const p = config.projects.find((x) => x.name === name)
   if (!p) throw new Error(`No project named ${name}`)
   p.enabled = false

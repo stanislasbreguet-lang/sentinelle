@@ -16,12 +16,15 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      - run: npm ci
       - run: git config --global init.defaultBranch main
+      - run: npm run typecheck
       - run: npm test
       - name: The tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       # Trusted publishing (no token): configured once on npmjs.com for this repository and workflow.
       - run: npm install -g npm@11
+      # npm publish builds dist/ first (prepack): the package holds the compiled CLI.
       # The very first version is published by hand (trusted publishing needs the package to exist):
       # a version already on npm is left as it is, and the GitHub release still gets made.
       - name: Publish to npm

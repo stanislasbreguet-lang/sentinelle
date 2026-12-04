@@ -1,15 +1,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { run, has } from '../exec.js'
-import { getSecret } from '../secrets.js'
-import { expand } from '../paths.js'
+import { run, has } from '../exec.ts'
+import { getSecret } from '../secrets.ts'
+import { expand } from '../paths.ts'
+import type { CheckContext, CheckResult } from '../types.ts'
 
 // Security news through stackalarm (https://github.com/yoanbernabeu/stackalarm), when it
 // is installed and the project has a .stackalarm.yaml on its deployed branch. stackalarm
 // keeps its own memory of what it already reported (--state); the new state is kept only
 // once the alert went out.
 
-export async function check(ctx) {
+export async function check(ctx: CheckContext): Promise<CheckResult> {
   const opts = ctx.config.checks.news
   const command = expand(opts.command)
   if (!has(command)) return { items: [] }
