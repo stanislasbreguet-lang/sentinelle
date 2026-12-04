@@ -1,6 +1,8 @@
-import { readLockfile } from './lockfiles.js'
-import { eolCandidates, majorItems } from './npm.js'
-import { atLeast, satisfies } from '../versions.js'
+import { readLockfile } from './lockfiles.ts'
+import { eolCandidates, majorItems } from './npm.ts'
+import { atLeast, satisfies } from '../versions.ts'
+import type { CheckContext, CheckResult, Item } from '../types.ts'
+import type { Lockfile, Pkg } from './lockfiles.ts'
 
 // pnpm, yarn and bun projects: the same checks as npm (vulnerable production packages, direct
 // dependencies a major behind, end-of-life candidates), from the lockfile alone. The
@@ -12,17 +14,25 @@ import { atLeast, satisfies } from '../versions.js'
 const ADVISORIES = 'https://registry.npmjs.org/-/npm/v1/security/advisories/bulk'
 const CHUNK = 500 // package names per request
 
+/** One advisory of the bulk endpoint, the fields read. */
+interface Advisory {
+  severity: string
+  title: string
+  url: string
+  vulnerable_versions?: string
+}
+
 /** A lockfile sentinelle reads for this project, when it has no package-lock.json. */
-export function applies(ctx) {
+export function applies(ctx: CheckContext): boolean {
   const f = ctx.files
   return Boolean(f['package.json'] && !f['package-lock.json'] && (f['pnpm-lock.yaml'] || f['yarn.lock'] || f['bun.lock']))
 }
 
-async function advisories(packages, fetchImpl) {
-  const byName = {}
+async function advisories(packages: Pkg[], fetchImpl: typeof fetch): Promise<Record<string, Advisory[]>> {
+  const byName: Record<string, string[]> = {}
   for (const p of packages) (byName[p.name] ??= []).push(p.version)
   const names = Object.keys(byName)
-  const out = {}
+  const out: Record<string, Advisory[]> = {}
   for (let i = 0; i < names.length; i += CHUNK) {
     const body = Object.fromEntries(names.slice(i, i + CHUNK).map((n) => [n, byName[n]]))
     const res = await fetchImpl(ADVISORIES, {
@@ -38,7 +48,7 @@ async function advisories(packages, fetchImpl) {
 }
 
 /** How to fix one vulnerable package with the project's own tool. */
-function howToFix(lock, files, pkg) {
+function howToFix(lock: Lockfile, files: Record<string, string | null>, pkg: string): string {
   if (lock.manager === 'pnpm') return 'pnpm audit --fix'
   if (lock.manager === 'bun') return `overrides: { "${pkg}": "<fixed version>" } in package.json, then bun install`
   return /^__metadata:/m.test(files['yarn.lock'] ?? '')
@@ -46,11 +56,12 @@ function howToFix(lock, files, pkg) {
     : `resolutions: { "${pkg}": "<fixed version>" } in package.json, then yarn install`
 }
 
-export async function check(ctx) {
+export async function check(ctx: CheckContext): Promise<CheckResult> {
   const opts = ctx.config.checks.npm
-  const lock = readLockfile(ctx.files, { read: ctx.read, list: ctx.list })
+  // applies() made sure there is a lockfile readLockfile knows.
+  const lock = readLockfile(ctx.files, { read: ctx.read, list: ctx.list })!
   if (lock.partial) ctx.warn(`${lock.manager}: a workspace package.json could not be read; all its dependencies were checked`)
-  const items = []
+  const items: Item[] = []
 
   const found = await advisories(lock.packages, ctx.fetch)
   for (const p of lock.packages) {

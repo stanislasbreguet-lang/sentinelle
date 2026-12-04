@@ -1,25 +1,41 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { activeProjects } from './config.js'
-import { expand, stateDir } from './paths.js'
-import { State, fresh } from './state.js'
-import { translator } from './i18n.js'
-import { fetchBranch, listDir, show, pushFiles } from './git.js'
-import * as npm from './checks/npm.js'
-import * as composer from './checks/composer.js'
-import * as lockfileAudit from './checks/lockfile-audit.js'
-import * as eol from './checks/eol.js'
-import * as news from './checks/news.js'
-import * as errors from './checks/errors.js'
-import * as github from './alerts/github.js'
-import { failureItems, trackFailures } from './health.js'
-import { desktop, telegram, webhook } from './alerts/channels.js'
+import { activeProjects } from './config.ts'
+import { expand, stateDir } from './paths.ts'
+import { State, fresh } from './state.ts'
+import { translator } from './i18n.ts'
+import { fetchBranch, listDir, show, pushFiles } from './git.ts'
+import * as npm from './checks/npm.ts'
+import * as composer from './checks/composer.ts'
+import * as lockfileAudit from './checks/lockfile-audit.ts'
+import * as eol from './checks/eol.ts'
+import * as news from './checks/news.ts'
+import * as errors from './checks/errors.ts'
+import * as github from './alerts/github.ts'
+import { failureItems, trackFailures } from './health.ts'
+import { desktop, telegram, webhook } from './alerts/channels.ts'
+import type { Block, CheckContext, CheckResult, Config, EolCandidate, Item, Project, Section, Translate } from './types.ts'
+
+export type Mode = 'all' | 'errors'
+/** Where a pass writes what it finds: console, or a capture in tests. */
+export type Output = Pick<Console, 'log' | 'error'>
+type NamedResult = CheckResult & { name: string }
+
+export interface RunOptions {
+  mode?: Mode
+  only?: string
+  dryRun?: boolean
+  injectTest?: boolean
+  baseline?: boolean
+  out?: Output
+  fetchImpl?: typeof fetch
+}
 
 const PROJECT_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'composer.json', 'composer.lock', '.nvmrc', '.node-version', '.stackalarm.yaml']
-const SECTIONS = ['news', 'audit', 'eol', 'major', 'errors', 'misc']
+const SECTIONS: Section[] = ['news', 'audit', 'eol', 'major', 'errors', 'misc']
 // One branch per ecosystem (sentinelle/fix-npm, sentinelle/fix-composer): fixes never overwrite each other.
-export const fixBranch = (check) => `sentinelle/fix-${check}`
+export const fixBranch = (check: string): string => `sentinelle/fix-${check}`
 
 /**
  * One pass over the configured projects.
@@ -28,7 +44,7 @@ export const fixBranch = (check) => `sentinelle/fix-${check}`
  *   injectTest: add a fake item, to test the whole chain
  *   baseline: remember everything found as already reported, send nothing (first adoption)
  */
-export async function runAll(config, { mode = 'all', only, dryRun = false, injectTest = false, baseline = false, out = console, fetchImpl = fetch } = {}) {
+export async function runAll(config: Config, { mode = 'all', only, dryRun = false, injectTest = false, baseline = false, out = console, fetchImpl = fetch }: RunOptions = {}): Promise<number> {
   const state = new State(stateDir(config))
   const release = dryRun ? () => {} : state.lock()
   if (!release) {
@@ -43,9 +59,10 @@ export async function runAll(config, { mode = 'all', only, dryRun = false, injec
         await runProject({ config, project, state, mode, dryRun, injectTest, baseline, out, fetchImpl })
       } catch (err) {
         failures++
-        state.log(`${project.name}: ${err.message}`)
-        out.error(`${project.name}: ${err.message}`)
-        if (!dryRun && config.alerts.desktop.enabled) desktop(`sentinelle: ${project.name}`, err.message.slice(0, 200))
+        const message = (err as Error).message
+        state.log(`${project.name}: ${message}`)
+        out.error(`${project.name}: ${message}`)
+        if (!dryRun && config.alerts.desktop.enabled) desktop(`sentinelle: ${project.name}`, message.slice(0, 200))
       }
     }
     state.log(`end (${mode}, ${failures} failure(s))`)
@@ -55,7 +72,17 @@ export async function runAll(config, { mode = 'all', only, dryRun = false, injec
   return failures
 }
 
-export async function runProject({ config, project, state, mode, dryRun, injectTest, baseline = false, out, fetchImpl }) {
+export async function runProject({ config, project, state, mode, dryRun, injectTest, baseline = false, out, fetchImpl }: {
+  config: Config
+  project: Project
+  state: State
+  mode: Mode
+  dryRun: boolean
+  injectTest: boolean
+  baseline?: boolean
+  out: Output
+  fetchImpl: typeof fetch
+}): Promise<void> {
   const t = translator(config.language)
   const dir = expand(project.path)
   const branch = project.branch || 'main'
@@ -65,11 +92,11 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
     const fetched = fetchBranch(dir, branch)
     if (!fetched) state.log(`${project.name}: fetch failed, using the last fetched ${ref}`)
     const files = Object.fromEntries(PROJECT_FILES.map((f) => [f, show(dir, ref, f)]))
-    const ctx = {
+    const ctx: CheckContext = {
       config, project, state, t, tmp, ref, files, fetch: fetchImpl, stateDir: state.dir,
-      read: (file) => show(dir, ref, file),
-      list: (folder) => listDir(dir, ref, folder),
-      warn: (m) => { state.log(`${project.name}: ${m}`); out.error(`${project.name}: ${m}`) },
+      read: (file: string) => show(dir, ref, file),
+      list: (folder: string) => listDir(dir, ref, folder),
+      warn: (m: string) => { state.log(`${project.name}: ${m}`); out.error(`${project.name}: ${m}`) },
     }
     // Nothing to read on the ref usually means a wrong branch: say it instead of a silent "nothing new".
     if (mode === 'all' && !files['package.json'] && !files['composer.json']) {
@@ -80,27 +107,27 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
 
     // Each check: { name, items, blocks?, pending?, fix? }. A check that throws is reported
     // and keeps its previous state, so its items come back on the next successful run.
-    const results = []
-    const ran = ['fetch'], failed = fetched ? [] : ['fetch']
-    const attempt = async (name, fn) => {
+    const results: NamedResult[] = []
+    const ran = ['fetch'], failed: string[] = fetched ? [] : ['fetch']
+    const attempt = async (name: string, fn: () => Promise<CheckResult>) => {
       ran.push(name)
       try {
         results.push({ name, ...(await fn()) })
       } catch (err) {
         failed.push(name)
-        ctx.warn(`${name}: ${err.message}`)
+        ctx.warn(`${name}: ${(err as Error).message}`)
       }
     }
     if (mode === 'all') {
-      const candidates = []
+      const candidates: EolCandidate[] = []
       const node = npm.nodeRuntime(files)
       if (node) candidates.push(node)
       const other = npm.unsupportedLockfile(files)
       if (other) ctx.warn(`${other}: binary lockfile, dependencies not checked (Node end of life still is); bun 1.2 and later convert it: bun install --save-text-lockfile --frozen-lockfile --lockfile-only`)
       // pnpm, yarn and bun run as the npm check, with the same keys and settings.
-      if (config.checks.npm.enabled && npm.applies(ctx)) await attempt('npm', async () => { const r = await npm.check(ctx); candidates.push(...r.eol); return r })
-      else if (config.checks.npm.enabled && lockfileAudit.applies(ctx)) await attempt('npm', async () => { const r = await lockfileAudit.check(ctx); candidates.push(...r.eol); return r })
-      if (config.checks.composer.enabled && composer.applies(ctx)) await attempt('composer', async () => { const r = await composer.check(ctx); candidates.push(...r.eol); return r })
+      if (config.checks.npm.enabled && npm.applies(ctx)) await attempt('npm', async () => { const r = await npm.check(ctx); candidates.push(...(r.eol ?? [])); return r })
+      else if (config.checks.npm.enabled && lockfileAudit.applies(ctx)) await attempt('npm', async () => { const r = await lockfileAudit.check(ctx); candidates.push(...(r.eol ?? [])); return r })
+      if (config.checks.composer.enabled && composer.applies(ctx)) await attempt('composer', async () => { const r = await composer.check(ctx); candidates.push(...(r.eol ?? [])); return r })
       if (config.checks.eol.enabled) await attempt('eol', () => eol.check(ctx, candidates))
       if (config.checks.news.enabled) await attempt('news', () => news.check(ctx))
       // Always present, so its key is cleared after an injection and the next one fires again.
@@ -109,7 +136,7 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
     if (config.checks.errors.enabled && errors.applies(ctx)) await attempt('errors', () => errors.check(ctx))
 
     // Always present, like 'test': a check that recovers clears its key, so a new failure is reported again.
-    const scope = mode === 'all' ? ['fetch', 'npm', 'composer', 'eol', 'news', 'errors'] : ['fetch', 'errors']
+    const scope: string[] = mode === 'all' ? ['fetch', 'npm', 'composer', 'eol', 'news', 'errors'] : ['fetch', 'errors']
     const failures = trackFailures(state.failures(project.name), { ran, failed, scope }, Date.now())
     if (!dryRun) state.setFailures(project.name, failures)
     results.push({ name: 'health', items: failureItems(failures, Date.now(), t) })
@@ -151,7 +178,7 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
         if (line) body += `\n${line}\n`
       } catch (err) {
         // A fix that cannot be pushed must never hold the alert back.
-        ctx.warn(`fix pull request: ${err.message}`)
+        ctx.warn(`fix pull request: ${(err as Error).message}`)
       }
     }
     body += `\n---\n${t('issue.footer', { date: new Date().toLocaleString(config.language === 'fr' ? 'fr-FR' : 'en-GB') })}\n`
@@ -171,12 +198,12 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
     const summary = t('notify.new', { n: newItems.length + blocks.length, sections: sections.join(', ') })
     // Delivered as soon as one channel succeeds: the items are then remembered, so no channel
     // repeats them. A GitHub refusal (public repo, gh logged out) is logged, not retried forever.
-    const sent = []
+    const sent: string[] = []
     let link = ''
     const gh = config.alerts.github
     if (gh.enabled && project.repo) {
       const r = github.publish({ repo: project.repo, label: gh.label, title: t('issue.title'), body, allowPublic: gh.publicRepos, tmp, more: t('issue.truncated', { file: reportFile }) })
-      if (r.ok) { sent.push('github'); link = r.url } else ctx.warn(`GitHub: ${r.reason}`)
+      if (r.ok) { sent.push('github'); link = r.url ?? '' } else ctx.warn(`GitHub: ${r.reason}`)
     }
     if (config.alerts.desktop.enabled && desktop(`sentinelle: ${project.name}`, `${summary} (${link ? t('notify.issue') : t('notify.report', { file: reportFile })})`)) sent.push('desktop')
     if (config.alerts.telegram.enabled && (await telegram(config.alerts.telegram, `🔔 ${project.name}: ${summary}${link ? `\n${link}` : ''}`, fetchImpl))) sent.push('telegram')
@@ -196,7 +223,7 @@ export async function runProject({ config, project, state, mode, dryRun, injectT
   }
 }
 
-export function render(t, items, blocks = []) {
+export function render(t: Translate, items: Item[], blocks: Block[] = []): string {
   let md = ''
   for (const section of SECTIONS) {
     const own = items.filter((i) => i.section === section)
@@ -210,8 +237,8 @@ export function render(t, items, blocks = []) {
   return md
 }
 
-async function fixPullRequest({ ctx, check, dir, branch, dryRun }) {
-  const fix = await check.fix()
+async function fixPullRequest({ ctx, check, dir, branch, dryRun }: { ctx: CheckContext; check: NamedResult; dir: string; branch: string; dryRun: boolean }): Promise<string> {
+  const fix = await check.fix?.()
   if (!fix) return ''
   const { t, project, config, tmp } = ctx
   const head = fixBranch(check.name)

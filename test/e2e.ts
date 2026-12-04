@@ -8,13 +8,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const CLI = fileURLToPath(new URL('../bin/sentinelle.js', import.meta.url))
+const CLI = fileURLToPath(new URL('../bin/sentinelle.ts', import.meta.url))
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-e2e-'))
-const sh = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'pipe', encoding: 'utf8' })
+const sh = (cmd: string, args: string[], cwd?: string): string => execFileSync(cmd, args, { cwd, stdio: 'pipe', encoding: 'utf8' })
 let ok = 0
-const check = (label, cond) => { assert.ok(cond, label); ok++; console.log(`  ok  ${label}`) }
+const check = (label: string, cond: boolean) => { assert.ok(cond, label); ok++; console.log(`  ok  ${label}`) }
 
-function project(name, setup) {
+function project(name: string, setup: (dir: string) => void): { dir: string; origin: string } {
   const dir = path.join(T, name)
   const origin = path.join(T, `${name}.git`)
   sh('git', ['init', '-q', '--bare', origin])
@@ -30,7 +30,7 @@ function project(name, setup) {
   return { dir, origin }
 }
 
-const npmApp = project('npmapp', (dir) => {
+const npmApp = project('npmapp', (dir: string) => {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'npmapp', private: true }))
   sh('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund', 'd3-color@^3.0.1', 'chalk@^4.1.2'], dir)
   // Pin the vulnerable 3.0.1 inside the ^3.0.1 range.
@@ -41,7 +41,7 @@ const npmApp = project('npmapp', (dir) => {
   fs.writeFileSync(path.join(dir, '.nvmrc'), '18\n')
 })
 
-const phpApp = project('phpapp', (dir) => {
+const phpApp = project('phpapp', (dir: string) => {
   fs.writeFileSync(path.join(dir, 'composer.json'), JSON.stringify({ name: 'e2e/phpapp', require: { php: '^8.0' }, config: { audit: { 'block-insecure': false } } }))
   sh('composer', ['require', '--no-install', '--no-interaction', '--no-scripts', '--no-plugins', '-q', 'guzzlehttp/psr7:2.4.4'], dir)
   const c = JSON.parse(fs.readFileSync(path.join(dir, 'composer.json'), 'utf8'))
@@ -51,7 +51,7 @@ const phpApp = project('phpapp', (dir) => {
 })
 
 // pnpm: a real lockfile with a vulnerable d3-color, read without pnpm; Node end of life checked too.
-const pnpmApp = project('pnpmapp', (dir) => {
+const pnpmApp = project('pnpmapp', (dir: string) => {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'pnpmapp', private: true, dependencies: { 'd3-color': '3.0.1' } }))
   fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'
 
@@ -81,13 +81,13 @@ snapshots:
 })
 
 // bun's old binary lockfile: not readable, must say so.
-const bunApp = project('bunapp', (dir) => {
+const bunApp = project('bunapp', (dir: string) => {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'bunapp', private: true, dependencies: { 'd3-color': '3.0.1' } }))
   fs.writeFileSync(path.join(dir, 'bun.lockb'), Buffer.from([0x23, 0x21, 0x2f, 0x75, 0x00, 0x01]))
 })
 
 // npm workspaces, watched from a subfolder of the repository: the vulnerable dependency lives in a workspace.
-const mono = project('mono', (dir) => {
+const mono = project('mono', (dir: string) => {
   const web = path.join(dir, 'apps', 'web')
   fs.mkdirSync(path.join(web, 'packages', 'a'), { recursive: true })
   fs.writeFileSync(path.join(web, 'package.json'), JSON.stringify({ name: 'web', private: true, workspaces: ['packages/*'] }))
@@ -129,9 +129,9 @@ fs.writeFileSync(configFile, JSON.stringify({
   ],
 }))
 const env = { ...process.env, GH_ALL: path.join(T, 'gh-all.log'), PATH: `${bin}:${process.env.PATH}`, SENTINELLE_CONFIG: configFile, SENTINELLE_STATE: path.join(T, 'state') }
-const cli = (...args) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 600_000 })
+const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8', timeout: 600_000 })
 const ghCalls = () => (fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8') : '')
-const branches = (origin) => sh('git', ['branch', '--list'], origin)
+const branches = (origin: string) => sh('git', ['branch', '--list'], origin)
 
 try {
   console.log('1. dry run: nothing published')
@@ -157,7 +157,7 @@ try {
   const npmLock = JSON.parse(sh('git', ['show', 'sentinelle/fix-npm:package-lock.json'], npmApp.origin))
   check('npm fix branch locks d3-color 3.1+', npmLock.packages['node_modules/d3-color'].version.startsWith('3.1'))
   const phpLock = JSON.parse(sh('git', ['show', 'sentinelle/fix-composer:composer.lock'], phpApp.origin))
-  const psr7 = phpLock.packages.find((p) => p.name === 'guzzlehttp/psr7').version
+  const psr7 = phpLock.packages.find((p: { name: string }) => p.name === 'guzzlehttp/psr7').version
   check(`composer fix branch locks psr7 >= 2.4.5 (${psr7})`, /^2\.(4\.([5-9]|\d\d)|[5-9]|\d\d)/.test(psr7))
   check('the fix only touches lockfiles', sh('git', ['diff', '--name-only', 'main', 'sentinelle/fix-composer'], phpApp.origin).trim() === 'composer.lock')
   check('working copies untouched', sh('git', ['status', '--porcelain'], npmApp.dir) === '' && sh('git', ['branch', '--show-current'], npmApp.dir).trim() === 'main')

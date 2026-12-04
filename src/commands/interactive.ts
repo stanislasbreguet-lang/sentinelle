@@ -1,16 +1,20 @@
 import readline from 'node:readline'
-import { run } from '../exec.js'
-import { save } from '../config.js'
-import { setSecret } from '../secrets.js'
+import { run } from '../exec.ts'
+import { save } from '../config.ts'
+import { setSecret } from '../secrets.ts'
+import type { LoadedConfig, Project } from '../types.ts'
 
 // Guided steps only a human can do: creating a Telegram bot, adding uptime probes.
 
-const bold = (s) => (process.stdout.isTTY ? `\x1b[1m${s}\x1b[0m` : s)
-const step = (s) => console.log(`  • ${s}`)
+const bold = (s: string): string => (process.stdout.isTTY ? `\x1b[1m${s}\x1b[0m` : s)
+const step = (s: string): void => console.log(`  • ${s}`)
 
-function ask(question, { hidden = false } = {}) {
+// Not in the public typings: readline's hook that echoes typed characters, and its output stream.
+type EchoingInterface = readline.Interface & { _writeToOutput: (s: string) => void; output: NodeJS.WritableStream }
+
+function ask(question: string, { hidden = false }: { hidden?: boolean } = {}): Promise<string> {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true })
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true }) as EchoingInterface
     if (hidden) rl._writeToOutput = (s) => { if (s.includes(question)) rl.output.write(s) }
     rl.question(`  ${question} `, (answer) => {
       rl.close()
@@ -20,26 +24,37 @@ function ask(question, { hidden = false } = {}) {
   })
 }
 
-function openUrl(url) {
-  const cmd = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]
+function openUrl(url: string): void {
+  const cmd: [string, string[]] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]
   if (run(...cmd).code !== 0) console.log(`  Open: ${url}`)
 }
 
-function requireTty() {
+function requireTty(): void {
   if (!process.stdin.isTTY) throw new Error('This command asks questions: run it in a terminal.')
 }
 
-const tg = async (token, method, body) => {
+// The fields read from Telegram Bot API answers.
+interface TelegramAnswer<T> {
+  result?: T
+}
+interface TelegramBot {
+  username?: string
+}
+interface TelegramUpdate {
+  message?: { chat: { id: number; type?: string; first_name?: string } }
+}
+
+const tg = async <T>(token: string, method: string, body?: Record<string, unknown>): Promise<TelegramAnswer<T>> => {
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: body ? 'POST' : 'GET',
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(20_000),
   })
-  return res.json()
+  return res.json() as Promise<TelegramAnswer<T>>
 }
 
-export async function telegramSetup(config) {
+export async function telegramSetup(config: LoadedConfig): Promise<void> {
   requireTty()
   const conf = config.alerts.telegram
   console.log(bold('\n1/3 Create the bot'))
@@ -47,10 +62,10 @@ export async function telegramSetup(config) {
   openUrl('https://web.telegram.org/k/#@BotFather')
   step('Send /newbot to BotFather, choose a display name, then a username ending in "bot".')
   step('BotFather answers with a token like 123456789:AA… : copy it.')
-  let token, bot
+  let token: string, bot: string | undefined
   for (;;) {
     token = await ask('Paste the bot token:', { hidden: true })
-    bot = (await tg(token, 'getMe').catch(() => ({}))).result?.username
+    bot = (await tg<TelegramBot>(token, 'getMe').catch((): TelegramAnswer<TelegramBot> => ({}))).result?.username
     if (bot) break
     console.log('  Telegram refused this token, try again.')
   }
@@ -60,9 +75,9 @@ export async function telegramSetup(config) {
   openUrl(`https://web.telegram.org/k/#@${bot}`)
   step(`Press Start (or send "hello") in the conversation with @${bot}.`)
   await ask('Press Enter once sent')
-  let chat, name
+  let chat: string | undefined, name: string | undefined
   for (let i = 0; i < 20 && !chat; i++) {
-    const msgs = ((await tg(token, 'getUpdates').catch(() => ({}))).result ?? []).map((u) => u.message).filter((m) => m?.chat?.type === 'private')
+    const msgs = ((await tg<TelegramUpdate[]>(token, 'getUpdates').catch((): TelegramAnswer<TelegramUpdate[]> => ({}))).result ?? []).map((u) => u.message).filter((m) => m?.chat?.type === 'private')
     const last = msgs.at(-1)
     if (last) { chat = String(last.chat.id); name = last.chat.first_name }
     else await new Promise((r) => setTimeout(r, 3000))
@@ -82,10 +97,11 @@ export async function telegramSetup(config) {
   console.log('\n  Done. Run `sentinelle collector deploy` so the collector alerts here instantly.')
 }
 
-export async function uptimeSetup(config, projects) {
+
+export async function uptimeSetup(config: LoadedConfig, projects: Project[]): Promise<void> {
   requireTty()
   const interval = config.uptime?.intervalMinutes ?? 5
-  const urls = projects.flatMap((p) => [p.url, ...(p.probes ?? [])].filter(Boolean).map((url) => ({ name: p.name, url })))
+  const urls = projects.flatMap((p) => [p.url, ...(p.probes ?? [])].filter((u): u is string => Boolean(u)).map((url) => ({ name: p.name, url })))
   if (!urls.length) throw new Error('No URL to probe: set "url" (and optional "probes") on the project.')
   console.log(bold('\nUptimeRobot (free plan, no card needed)'))
   openUrl('https://dashboard.uptimerobot.com/')

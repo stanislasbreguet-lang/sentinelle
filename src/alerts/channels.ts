@@ -1,18 +1,19 @@
-import { run } from '../exec.js'
-import { getSecret } from '../secrets.js'
+import { run } from '../exec.ts'
+import { getSecret } from '../secrets.ts'
+import type { TelegramSettings, WebhookSettings } from '../types.ts'
 
 // Short alerts: desktop notification, Telegram, generic webhook (Slack, Discord, ntfy…).
 
-export function desktop(title, message) {
+export function desktop(title: string, message: string): boolean {
   if (process.platform === 'darwin') {
-    const q = (s) => JSON.stringify(String(s))
+    const q = (s: string) => JSON.stringify(String(s))
     return run('osascript', ['-e', `display notification ${q(message)} with title ${q(title)}`]).code === 0
   }
   if (process.platform === 'linux') return run('notify-send', [title, message]).code === 0
   return false
 }
 
-export async function telegram(conf, text, fetchImpl = fetch) {
+export async function telegram(conf: Pick<TelegramSettings, 'tokenSecret' | 'chatSecret'>, text: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   const token = getSecret(conf.tokenSecret)
   const chat = getSecret(conf.chatSecret)
   if (!token || !chat) return false
@@ -26,7 +27,12 @@ export async function telegram(conf, text, fetchImpl = fetch) {
 }
 
 /** POSTs { text, project, items, url }. Slack and Discord read `text` / `content`. */
-export async function webhook(conf, payload, fetchImpl = fetch) {
+export interface WebhookPayload {
+  text: string
+  [field: string]: unknown
+}
+
+export async function webhook(conf: Pick<WebhookSettings, 'url'>, payload: WebhookPayload, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (!conf.url) return false
   const res = await fetchImpl(conf.url, {
     method: 'POST',

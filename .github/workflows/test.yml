@@ -10,15 +10,32 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: [20, 22, 24]
+        node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
+      - run: npm ci
       - run: git config --global init.defaultBranch main
       - run: npm test
+  # Types, and the package as npm would publish it: built, packed, run.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm pack
+      - name: The packed CLI runs
+        run: |
+          npm i -g ./sentinelle-cli-*.tgz
+          sentinelle help | grep -q sentinelle
+          test -f "$(npm root -g)/sentinelle-cli/dist/collector/client.js"
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -30,6 +47,7 @@ jobs:
         with:
           php-version: '8.3'
           tools: composer
+      - run: npm ci
       - run: |
           git config --global init.defaultBranch main
           git config --global user.email ci@example.invalid

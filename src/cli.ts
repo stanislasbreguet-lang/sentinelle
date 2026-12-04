@@ -1,15 +1,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { DEFAULTS, activeProjects, load, save } from './config.js'
-import { configPath, expand, stateDir } from './paths.js'
-import { runAll } from './run.js'
-import { add, remove } from './commands/add.js'
-import * as schedule from './commands/schedule.js'
-import * as collector from './commands/collector.js'
-import { telegramSetup, uptimeSetup } from './commands/interactive.js'
-import { has, run } from './exec.js'
-import { getSecret } from './secrets.js'
+import { DEFAULTS, activeProjects, load, save } from './config.ts'
+import { configPath, expand, stateDir } from './paths.ts'
+import { runAll } from './run.ts'
+import { add, remove } from './commands/add.ts'
+import * as schedule from './commands/schedule.ts'
+import * as collector from './commands/collector.ts'
+import { telegramSetup, uptimeSetup } from './commands/interactive.ts'
+import { has, run } from './exec.ts'
+import { getSecret } from './secrets.ts'
+import type { Language, LoadedConfig } from './types.ts'
 
 const HELP = `sentinelle: vulnerabilities, end of life, outdated majors, production errors and uptime
 of your apps. Alerts only when something is new.
@@ -31,12 +32,12 @@ Config: ${configPath()}  (SENTINELLE_CONFIG to override)
 Docs:   https://github.com/stanislasbreguet-lang/sentinelle`
 
 /** Why sentinelle cannot run on this system, or null. */
-export function unsupportedSystem(platform = process.platform) {
+export function unsupportedSystem(platform: string = process.platform): string | null {
   if (platform === 'win32') return 'Windows is not supported: run sentinelle in WSL, or on GitHub Actions with templates/github-actions.yml.'
   return null
 }
 
-export async function main(argv) {
+export async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv
   const { values: o, positionals: args } = parseArgs({
     args: rest,
@@ -54,14 +55,14 @@ export async function main(argv) {
   const needConfig = () => {
     if (config._missing) throw new Error(`No config yet: run \`sentinelle init\` (${config._file}).`)
   }
-  const known = (name) => {
+  const known = (name: string | undefined) => {
     if (name && !config.projects.some((p) => p.name === name)) throw new Error(`No project named ${name}. See \`sentinelle list\`.`)
   }
 
   switch (command) {
     case 'init': {
       if (!config._missing) return void console.log(`Config already exists: ${config._file}`)
-      config.language = o.language ?? (/^fr/i.test(process.env.LANG ?? '') ? 'fr' : 'en')
+      config.language = (o.language as Language | undefined) ?? (/^fr/i.test(process.env.LANG ?? '') ? 'fr' : 'en')
       console.log(`Config created: ${save(config)}\nNext: sentinelle add <project folder> --url <production url>`)
       return
     }
@@ -118,15 +119,15 @@ export async function main(argv) {
   }
 }
 
-function doctor() {
-  const line = (ok, what, hint = '') => console.log(`${ok ? '✓' : '✗'} ${what}${!ok && hint ? `  → ${hint}` : ''}`)
-  line(Number(process.versions.node.split('.')[0]) >= 20, `node ${process.versions.node}`, 'Node 20 or newer')
-  let config
+function doctor(): void {
+  const line = (ok: boolean, what: string, hint = '') => console.log(`${ok ? '✓' : '✗'} ${what}${!ok && hint ? `  → ${hint}` : ''}`)
+  line(Number(process.versions.node.split('.')[0]) >= 22, `node ${process.versions.node}`, 'Node 22 or newer')
+  let config: LoadedConfig & { _broken?: boolean }
   try {
     config = load()
   } catch (err) {
     // A broken config must not hide everything else doctor can tell.
-    line(false, err.message, 'fix the file, then run sentinelle doctor again')
+    line(false, (err as Error).message, 'fix the file, then run sentinelle doctor again')
     config = { ...structuredClone(DEFAULTS), _file: configPath(), _missing: true, _broken: true }
   }
   if (!config._broken) line(!config._missing, `config ${config._file}`, 'sentinelle init')
@@ -136,11 +137,11 @@ function doctor() {
   line(has('composer'), 'composer (PHP projects)', 'optional')
   line(has(expand(config.checks.news.command)), `${config.checks.news.command} (security news)`, 'optional: https://github.com/yoanbernabeu/stackalarm')
   // A secrets file others can read makes getSecret throw: say it instead of stopping here.
-  const secret = (name) => {
+  const secret = (name: string) => {
     try {
       return getSecret(name)
     } catch (err) {
-      line(false, err.message)
+      line(false, (err as Error).message)
       return ''
     }
   }

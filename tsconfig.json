@@ -1,0 +1,25 @@
+{
+  // Type check of everything (tsc --noEmit, run by `npm run typecheck` and in CI).
+  // The CLI is TypeScript that Node runs as is in development (type stripping) and that
+  // tsconfig.build.json compiles for npm. The collector stays JavaScript, checked through JSDoc:
+  // it is copied as is to Cloudflare and into apps.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true
+  },
+  "include": ["bin", "src", "test/*.ts", "scripts", "collector"],
+  // Points at the built package, which may not exist yet.
+  "exclude": ["bin/sentinelle.js"]
+}

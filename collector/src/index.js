@@ -8,9 +8,41 @@
 
 import { EVICT_AFTER, LIMITS, admission, alertText, cleanReport, fingerprint, safeEqual, words } from './logic.js'
 
+/** @import { Report } from './logic.js' */
+
+// The few Cloudflare types this Worker uses, written by hand (no @cloudflare/workers-types needed).
+/**
+ * D1 prepared statement: only the calls made below.
+ * @typedef {object} D1Statement
+ * @property {(...values: unknown[]) => D1Statement} bind
+ * @property {() => Promise<{ meta: { changes: number } }>} run
+ * @property {() => Promise<Record<string, unknown> | null>} first first row, or null when there is none
+ * @property {() => Promise<{ results: Record<string, unknown>[] }>} all
+ */
+/**
+ * @typedef {object} Env bindings, vars and secrets of wrangler.toml
+ * @property {{ prepare: (query: string) => D1Statement }} DB D1 database
+ * @property {{ limit: (options: { key: string }) => Promise<{ success: boolean }> }} [LIMITER] rate limiting binding
+ * @property {string} [ORIGINS] JSON object { "<origin>": "<project>" }
+ * @property {string} [LANGUAGE] 'en' (default) or 'fr'
+ * @property {string} [MAX_ALERTS_PER_HOUR] browser alerts per hour, 10 by default
+ * @property {string} [WRITE_TOKEN] secret for POST /report/server
+ * @property {string} [READ_TOKEN] secret for GET /errors
+ * @property {string} [TELEGRAM_TOKEN] secret
+ * @property {string} [TELEGRAM_CHAT]
+ */
+/** @typedef {{ waitUntil: (promise: Promise<unknown>) => void }} Ctx */
+
+
+/** @type {(status: number, headers?: Record<string, string>) => Response} */
 const empty = (status, headers = {}) => new Response(null, { status, headers })
 
 export default {
+  /**
+   * @param {Request} req
+   * @param {Env} env
+   * @param {Ctx} ctx
+   */
   async fetch(req, env, ctx) {
     const { pathname, searchParams } = new URL(req.url)
     if (pathname === '/health') return new Response('ok')
@@ -21,11 +53,16 @@ export default {
   },
 
   // Every night: forget what did not happen again for 90 days.
+  /**
+   * @param {unknown} _event
+   * @param {Env} env
+   */
   async scheduled(_event, env) {
     await env.DB.prepare('DELETE FROM errors WHERE last_seen < ?').bind(Date.now() - 90 * 864e5).run()
   },
 }
 
+/** Allowed origins, origin -> project. @type {(env: Env) => Record<string, string>} */
 const origins = (env) => {
   try {
     return JSON.parse(env.ORIGINS || '{}')
@@ -34,8 +71,10 @@ const origins = (env) => {
   }
 }
 
+/** @type {(req: Request) => string} */
 const bearer = (req) => (req.headers.get('authorization') ?? '').replace(/^Bearer /, '')
 
+/** @param {Request} req */
 async function readBody(req) {
   if (Number(req.headers.get('content-length') ?? 0) > LIMITS.body) return { status: 413 }
   // Read in chunks and stop past the limit: a body without content-length is never read in full.
@@ -58,12 +97,21 @@ async function readBody(req) {
   }
 }
 
+/**
+ * @param {Env} env
+ * @param {string} key
+ */
 async function underLimit(env, key) {
   if (!env.LIMITER) return true
   const { success } = await env.LIMITER.limit({ key })
   return success
 }
 
+/**
+ * @param {Request} req
+ * @param {Env} env
+ * @param {Ctx} ctx
+ */
 async function browserReport(req, env, ctx) {
   const origin = req.headers.get('origin') ?? ''
   const known = origins(env)
@@ -85,6 +133,11 @@ async function browserReport(req, env, ctx) {
   return empty(204, cors)
 }
 
+/**
+ * @param {Request} req
+ * @param {Env} env
+ * @param {Ctx} ctx
+ */
 async function serverReport(req, env, ctx) {
   if (!env.WRITE_TOKEN) return empty(503)
   if (!safeEqual(bearer(req), env.WRITE_TOKEN)) return empty(401)
@@ -98,6 +151,12 @@ async function serverReport(req, env, ctx) {
   return empty(204)
 }
 
+/**
+ * @param {Env} env
+ * @param {Ctx} ctx
+ * @param {string} project
+ * @param {Report} e
+ */
 async function store(env, ctx, project, e) {
   const id = await fingerprint(project, e)
   const now = Date.now()
@@ -108,9 +167,10 @@ async function store(env, ctx, project, e) {
 
   // New error: capped per project, so a flood of forged reports cannot fill the database;
   // browser reports (forgeable) only get their share, server errors keep room.
-  const { n, browser } = await env.DB.prepare(
+  // COUNT always returns one row; SUM is null when the project holds nothing.
+  const { n, browser } = /** @type {{ n: number, browser: number | null }} */ (await env.DB.prepare(
     "SELECT COUNT(*) AS n, SUM(type != 'server') AS browser FROM errors WHERE project = ?",
-  ).bind(project).first()
+  ).bind(project).first())
   const decision = admission({ n, browser: browser ?? 0 }, e.type)
   if (decision === 'refuse') return
   if (decision === 'evict-browser') {
@@ -128,11 +188,17 @@ async function store(env, ctx, project, e) {
 // Instant alert, capped per hour (one pause message past the limit, then the next
 // `sentinelle run` files everything). Browser and server errors have separate caps, so
 // forged browser reports cannot silence the server, and a crash loop cannot flood the chat.
+/**
+ * @param {Env} env
+ * @param {string} project
+ * @param {Report} e
+ * @param {number} now
+ */
 async function alert(env, project, e, now) {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT) return
   const server = e.type === 'server'
   const max = server ? 30 : Number(env.MAX_ALERTS_PER_HOUR) || 10
-  const { n } = await env.DB.prepare(`SELECT COUNT(*) AS n FROM errors WHERE first_seen > ? AND type ${server ? '=' : '!='} 'server'`).bind(now - 3600e3).first()
+  const { n } = /** @type {{ n: number }} */ (await env.DB.prepare(`SELECT COUNT(*) AS n FROM errors WHERE first_seen > ? AND type ${server ? '=' : '!='} 'server'`).bind(now - 3600e3).first())
   if (n > max + 1) return
   const text = n === max + 1 ? words(env.LANGUAGE).paused(max) : alertText(project, e, env.LANGUAGE)
   try {
@@ -146,6 +212,11 @@ async function alert(env, project, e, now) {
   }
 }
 
+/**
+ * @param {Request} req
+ * @param {Env} env
+ * @param {URLSearchParams} params
+ */
 async function list(req, env, params) {
   if (!env.READ_TOKEN) return empty(503)
   if (!safeEqual(bearer(req), env.READ_TOKEN)) return empty(401)

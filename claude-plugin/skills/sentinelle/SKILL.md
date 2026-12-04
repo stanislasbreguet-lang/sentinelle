@@ -31,8 +31,8 @@ Done when the dry run reads the project's lockfile on its deployed branch. A war
 The project needs `"errors": true` (step above) and a deployed collector.
 
 1. `sentinelle collector deploy` (wrangler logged in; otherwise the user runs `npx wrangler login`). For instant alerts, the user first runs `sentinelle telegram`.
-2. Browser: copy the CLI's `collector/client.js` into the app and call `watchErrors({ url: '<collector>/report', release })` once at startup, in production only. Next.js: `instrumentation-client.ts`. Vite: the entry module.
-3. Server: copy `collector/server.js` and call `reportServerError` with the write token (secret named by `collector.writeSecret`), stored as a server-only environment variable. The user reads it from their keychain (README, "Production errors"); pipe it straight into the platform's secret command so its value never shows. Next.js: `onRequestError` in `instrumentation.ts`. Cloudflare Worker: a service binding to the collector, and a `try/catch` around the handler and any async callback (`waitUntil` the report).
+2. Browser: copy the CLI's `collector/client.js` (installed at `$(npm root -g)/sentinelle-cli/dist/collector/`) into the app and call `watchErrors({ url: '<collector>/report', release })` once at startup, in production only. Next.js: `instrumentation-client.ts`. Vite: the entry module.
+3. Server: copy `collector/server.js` (same folder) and call `reportServerError` with the write token (secret named by `collector.writeSecret`), stored as a server-only environment variable. The user reads it from their keychain (README, "Production errors"); pipe it straight into the platform's secret command so its value never shows. Next.js: `onRequestError` in `instrumentation.ts`. Cloudflare Worker: a service binding to the collector, and a `try/catch` around the handler and any async callback (`waitUntil` the report).
 4. Ship it like any change, then check in production: the built bundle contains the collector URL, and a report sent with the production `Origin` header shows up in `sentinelle run <name> --errors --dry-run`.
 
 Done when that check passes.

@@ -1,4 +1,6 @@
-const STRINGS = {
+import type { Language, Translate } from './types.ts'
+
+const STRINGS: Record<Language, Record<string, string>> = {
   en: {
     'section.news': 'Security news',
     'section.eol': 'End of life',
@@ -63,8 +65,8 @@ const STRINGS = {
   },
 }
 
-export function translator(language = 'en') {
-  const table = STRINGS[language] ?? STRINGS.en
+export function translator(language: string = 'en'): Translate {
+  const table = STRINGS[language as Language] ?? STRINGS.en
   return (key, vars = {}) =>
-    (table[key] ?? STRINGS.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '').toString())
+    (table[key] ?? STRINGS.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k: string) => String((vars as Record<string, unknown>)[k] ?? ''))
 }

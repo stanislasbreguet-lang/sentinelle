@@ -22,7 +22,7 @@ Les alertes vont dans une issue GitHub par repo (les nouveautés en commentaire)
 
 ## Installer
 
-Node 20 ou plus, `git`, et [`gh`](https://cli.github.com) connecté pour les issues et les PR.
+Node 22 ou plus, `git`, et [`gh`](https://cli.github.com) connecté pour les issues et les PR.
 
 ```sh
 npm i -g sentinelle-cli            # la commande s'appelle `sentinelle`
@@ -44,7 +44,7 @@ Pas de machine allumée tous les jours ? Voir [templates/github-actions.yml](tem
 
 ## Configuration
 
-Un fichier par utilisateur, la seule liste des projets surveillés : `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` pour en changer). On n'y met que ce qu'on change ; le reste a une valeur par défaut (voir `src/config.js`).
+Un fichier par utilisateur, la seule liste des projets surveillés : `~/.config/sentinelle/config.json` (`SENTINELLE_CONFIG` pour en changer). On n'y met que ce qu'on change ; le reste a une valeur par défaut (voir `src/config.ts`).
 
 ```json
 {

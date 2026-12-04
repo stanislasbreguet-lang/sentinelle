@@ -4,6 +4,7 @@ import { admission, LIMITS, alertText, withoutLinks, cleanReport, fingerprint, n
 
 test('cleanReport keeps the path without query or fragment', () => {
   const e = cleanReport({ message: 'boom', stack: 'x', page: '/game/42?token=secret#a', release: 'abc123' })
+  assert.ok(e)
   assert.equal(e.page, '/game/42')
   assert.equal(e.type, 'error')
 })
@@ -18,15 +19,16 @@ test('cleanReport drops noise and empty reports', () => {
 
 test('cleanReport truncates, and refuses a page that is not a path', () => {
   const e = cleanReport({ message: 'a'.repeat(1000), page: 'https://elsewhere.com/x', release: '<script>' })
+  assert.ok(e)
   assert.equal(e.message.length, 300)
   assert.equal(e.page, '')
   assert.equal(e.release, 'script')
 })
 
 test('cleanReport keeps known types only', () => {
-  assert.equal(cleanReport({ message: 'x', type: 'server' }).type, 'server')
-  assert.equal(cleanReport({ message: 'x', type: 'rejection' }).type, 'rejection')
-  assert.equal(cleanReport({ message: 'x', type: 'other' }).type, 'error')
+  assert.equal(cleanReport({ message: 'x', type: 'server' })?.type, 'server')
+  assert.equal(cleanReport({ message: 'x', type: 'rejection' })?.type, 'rejection')
+  assert.equal(cleanReport({ message: 'x', type: 'other' })?.type, 'error')
 })
 
 test('normalizeMessage neutralises numbers and ids', () => {
@@ -41,6 +43,7 @@ test('topFrame drops line, column, host and build hash', () => {
 test('one bug in two builds = one fingerprint; another project = another', async () => {
   const a = cleanReport({ message: 'Game 1 not found', stack: 'at f (https://x.app/assets/index-AAAAAAAA.js:1:2)' })
   const b = cleanReport({ message: 'Game 2 not found', stack: 'at f (https://x.app/assets/index-BBBBBBBB.js:9:9)' })
+  assert.ok(a && b)
   assert.equal(await fingerprint('p', a), await fingerprint('p', b))
   assert.notEqual(await fingerprint('p', a), await fingerprint('q', a))
 })
@@ -54,6 +57,7 @@ test('safeEqual compares tokens', () => {
 
 test('alertText is plain, short text in the chosen language', () => {
   const e = cleanReport({ message: 'boom', type: 'server', page: '/api/x?t=1', release: 'abcdef123456', stack: 'at f (https://a.b/c-AAAAAAAA.js:1:2)' })
+  assert.ok(e)
   assert.equal(alertText('shop', e), '🔴 shop · new error (server)\nboom\npage /api/x · version abcdef1\nat f (/c-*.js)')
   assert.match(alertText('shop', e, 'fr'), /nouvelle erreur \(serveur\)/)
 })
@@ -64,6 +68,7 @@ test('alert text carries no link from the visitor', () => {
   assert.equal(withoutLinks('see evil.fr, bit.ly/x, shady.anything/path or ask @scammer_bot'), 'see [link] [link] [link] or ask @[user]')
   assert.equal(withoutLinks("Cannot read properties of undefined (reading 'e.map')"), "Cannot read properties of undefined (reading 'e.map')")
   const e = cleanReport({ message: 'Visit http://phish.example now' })
+  assert.ok(e)
   assert.match(alertText('shop', e), /Visit \[link\] now/)
 })
 

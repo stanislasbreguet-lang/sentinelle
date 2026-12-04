@@ -1,0 +1,12 @@
+{
+  // Compiles the CLI for npm: bin/ and src/ to dist/ (scripts/build.ts copies the rest).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": ".",
+    "allowJs": false,
+    "checkJs": false
+  },
+  "include": ["bin/sentinelle.ts", "src"]
+}

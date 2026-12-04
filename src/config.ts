@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { configPath, expand, isInside } from './paths.js'
+import { configPath, expand, isInside } from './paths.ts'
+import type { Config, LoadedConfig, Project } from './types.ts'
 
-export const DEFAULTS = {
+export const DEFAULTS: Config = {
   language: 'en',
   // Folders a project may be added from. Empty: anywhere.
   roots: [],
@@ -29,18 +30,22 @@ export const DEFAULTS = {
   projects: [],
 }
 
-const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v)
+type Json = Record<string, any>
 
-export function merge(base, over) {
+const isObject = (v: unknown): v is Json => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+/** Deep merge of plain objects; arrays and other values in `over` replace those in `base`. */
+export function merge(base: any, over: any): any {
   if (!isObject(base) || !isObject(over)) return over === undefined ? base : over
-  const out = { ...base }
+  const out: Json = { ...base }
   for (const [k, v] of Object.entries(over)) out[k] = merge(base[k], v)
   return out
 }
 
-export function validate(config) {
-  const errors = []
-  const names = new Set()
+/** Problems in a config read from disk (any shape): [] when it is valid. */
+export function validate(config: any): string[] {
+  const errors: string[] = []
+  const names = new Set<string>()
   for (const [i, p] of (config.projects ?? []).entries()) {
     if (!p.name || !/^[\w.-]+$/.test(p.name)) errors.push(`projects[${i}].name must be letters, digits, . _ -`)
     if (names.has(p.name)) errors.push(`duplicate project name: ${p.name}`)
@@ -59,24 +64,24 @@ export function validate(config) {
   return errors
 }
 
-export function load(file = configPath()) {
+export function load(file: string = configPath()): LoadedConfig {
   if (!fs.existsSync(file)) return { ...structuredClone(DEFAULTS), _file: file, _missing: true }
   let raw
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch (err) {
-    throw new Error(`Invalid config ${file}: not valid JSON (${err.message})`)
+    throw new Error(`Invalid config ${file}: not valid JSON (${(err as Error).message})`)
   }
-  const config = merge(structuredClone(DEFAULTS), raw)
+  const config: Config = merge(structuredClone(DEFAULTS), raw)
   const errors = validate(config)
   if (errors.length) throw new Error(`Invalid config ${file}:\n- ${errors.join('\n- ')}`)
   return { ...config, _file: file }
 }
 
 /** What differs from the defaults, so later versions can change a default the user never set. */
-function minimal(base, value) {
+function minimal(base: unknown, value: unknown): unknown {
   if (isObject(base) && isObject(value)) {
-    const out = {}
+    const out: Json = {}
     for (const [k, v] of Object.entries(value)) {
       const d = k in base ? minimal(base[k], v) : v
       if (d !== undefined) out[k] = d
@@ -87,11 +92,11 @@ function minimal(base, value) {
 }
 
 /** Validates, then writes only what differs from the defaults (language and projects always). */
-export function save(config) {
+export function save(config: LoadedConfig): string {
   const { _file, _missing, ...full } = config
   const errors = validate(full)
   if (errors.length) throw new Error(`Not saved, invalid config:\n- ${errors.join('\n- ')}`)
-  const data = { language: full.language, ...minimal(DEFAULTS, full), projects: full.projects }
+  const data = { language: full.language, ...(minimal(DEFAULTS, full) as Json), projects: full.projects }
   const file = _file || configPath()
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const real = fs.existsSync(file) ? fs.realpathSync(file) : file
@@ -100,7 +105,7 @@ export function save(config) {
 }
 
 /** Why a folder or project name may not be watched, or null when it may. */
-export function refusal(config, dir, name) {
+export function refusal(config: Config, dir: string, name: string): string | null {
   for (const x of config.exclude ?? []) {
     if (x === name) return `"${name}" is excluded in the config`
     if (/[/\\~]/.test(x) && isInside(dir, x)) return `${x} is excluded in the config`
@@ -111,5 +116,5 @@ export function refusal(config, dir, name) {
   return null
 }
 
-export const activeProjects = (config, only) =>
+export const activeProjects = (config: Config, only?: string): Project[] =>
   config.projects.filter((p) => p.enabled !== false && (!only || p.name === only) && !refusal(config, expand(p.path), p.name))
