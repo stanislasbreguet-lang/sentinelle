@@ -13,7 +13,7 @@ node bin/sentinelle.ts help   # the CLI, straight from the sources
 npm run typecheck   # tsc, strict; CI runs it on every pull request
 npm test            # unit tests, about a second, no network
 npm run test:e2e    # throwaway projects with real vulnerabilities; needs network, npm and composer
-SKIP_SCHEDULE=1 test/install.sh 0.3.1   # the version published on npm, installed like a newcomer would
+SKIP_SCHEDULE=1 test/install.sh 0.4.0   # the version published on npm, installed like a newcomer would
 npm run build && npm link   # the `sentinelle` command now runs your copy, compiled as npm ships it
 ```
 

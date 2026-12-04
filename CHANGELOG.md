@@ -2,7 +2,7 @@
 
 Every release, newest first. Upgrading: `npm i -g sentinelle-cli@latest`, then `sentinelle run --dry-run` (it should say "nothing new"), then `sentinelle schedule install`.
 
-## Unreleased
+## 0.4.0 — 2026-12-04
 - Node 22 or newer (Node 20 reached its end of life in April 2026).
 - The CLI is now written in TypeScript, type-checked in CI and compiled when the package is published. Nothing changes for users: same commands, same config, still no runtime dependency.
 - The CLI now lives in `dist/` inside the package. Scheduled jobs installed by 0.3 keep working through the old path; `sentinelle schedule install` moves them to the new one.
