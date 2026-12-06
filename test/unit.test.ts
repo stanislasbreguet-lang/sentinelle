@@ -276,6 +276,25 @@ test('schedule: % is escaped for cron and systemd, paths with spaces are quoted'
   assert.ok(unit.includes('/node%%dir/node') && unit.includes('/a b/%%bin'), unit)
 })
 
+test('schedule: the jobs PATH holds node, the tools found and the system folders, nothing else', async () => {
+  const { jobPath } = await import('../src/commands/schedule.ts')
+  const installed = new Set(['/brew/bin/gh', '/brew/bin/git', '/node/bin/npm', '/php/bin/php'])
+  const searched = ['/editor/bin', '/brew/bin', '/php/bin', '/node/bin'].join(path.delimiter)
+  const dirs = jobPath(['git', 'gh', 'npm', 'composer', 'php', '/tools/stackalarm'], searched, '/node/bin/node', 'darwin', (f) => installed.has(f)).split(path.delimiter)
+  assert.deepEqual(dirs.slice(0, 4), ['/node/bin', '/brew/bin', '/php/bin', '/tools'])
+  assert.ok(!dirs.includes('/editor/bin'), 'folders holding none of the tools are left out')
+  assert.ok(dirs.includes('/usr/bin') && dirs.includes('/opt/homebrew/bin'))
+  assert.equal(new Set(dirs).size, dirs.length, 'no duplicates')
+})
+
+test('schedule: macOS jobs do not copy the SSH agent socket, which launchd hands them live', async () => {
+  const { jobEnv } = await import('../src/commands/schedule.ts')
+  const env = { PATH: '/x', SSH_AUTH_SOCK: '/tmp/agent', SENTINELLE_CONFIG: '/c.json', HOME: '/home/me' }
+  assert.deepEqual(Object.keys(jobEnv(env, 'darwin', '/p')).sort(), ['PATH', 'SENTINELLE_CONFIG'])
+  assert.equal(jobEnv(env, 'linux', '/p').SSH_AUTH_SOCK, '/tmp/agent')
+  assert.equal(jobEnv(env, 'linux', '/p').PATH, '/p')
+})
+
 test('config: an unreadable JSON names the file', async () => {
   const { load } = await import('../src/config.ts')
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sentinelle-test-')), 'config.json')

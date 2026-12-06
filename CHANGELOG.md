@@ -2,6 +2,10 @@
 
 Every release, newest first. Upgrading: `npm i -g sentinelle-cli@latest`, then `sentinelle run --dry-run` (it should say "nothing new"), then `sentinelle schedule install`.
 
+## Unreleased
+- Scheduled jobs get a short PATH (node, git, gh, npm, composer, php, the news command, system folders) instead of a copy of the whole shell PATH. Installed a tool after `sentinelle schedule install`? Run it again.
+- macOS: scheduled jobs no longer copy `SSH_AUTH_SOCK`, which went stale at the next reboot; launchd hands them a live one.
+
 ## 0.4.0 — 2026-12-04
 - Node 22 or newer (Node 20 reached its end of life in April 2026).
 - The CLI is now written in TypeScript, type-checked in CI and compiled when the package is published. Nothing changes for users: same commands, same config, still no runtime dependency.
