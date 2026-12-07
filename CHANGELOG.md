@@ -2,7 +2,7 @@
 
 Every release, newest first. Upgrading: `npm i -g sentinelle-cli@latest`, then `sentinelle run --dry-run` (it should say "nothing new"), then `sentinelle schedule install`.
 
-## Unreleased
+## 0.4.1 — 2026-12-07
 - Scheduled jobs get a short PATH (node, git, gh, npm, composer, php, the news command, system folders) instead of a copy of the whole shell PATH. Installed a tool after `sentinelle schedule install`? Run it again.
 - macOS: scheduled jobs no longer copy `SSH_AUTH_SOCK`, which went stale at the next reboot; launchd hands them a live one.
 
