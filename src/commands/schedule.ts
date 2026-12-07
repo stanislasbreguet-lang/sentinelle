@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { home } from '../paths.ts'
+import { expand, home } from '../paths.ts'
 import { run } from '../exec.ts'
 import type { Config } from '../types.ts'
 
@@ -21,13 +21,43 @@ export interface Job {
   env: Record<string, string | undefined>
 }
 
+// Folders the jobs always get, after node's and the tools' own (macOS: where Homebrew installs).
+const SYSTEM_PATH: Record<string, string[]> = {
+  darwin: ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'],
+  linux: ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'],
+}
+
+/** What the jobs run besides system commands. composer is a php script; npx runs wrangler. */
+const TOOLS = ['git', 'gh', 'npm', 'npx', 'composer', 'php']
+
+/**
+ * The jobs' PATH: node's folder, the folder of each tool found on the current PATH, then the
+ * system folders. Not the whole shell PATH, which drags editor shims and the like into the jobs.
+ * A tool given as a path (news command) brings its own folder.
+ */
+export function jobPath(tools: string[], searched: string = process.env.PATH ?? '', node: string = process.execPath, platform: string = process.platform, exists: (file: string) => boolean = fs.existsSync): string {
+  const dirs = searched.split(path.delimiter).filter(Boolean)
+  const found = tools.map((t) => (t.includes('/') ? path.resolve(path.dirname(t)) : dirs.find((d) => exists(path.join(d, t)))))
+  const all = [path.dirname(node), ...found, ...(SYSTEM_PATH[platform] ?? SYSTEM_PATH.linux)]
+  return [...new Set(all.filter((d): d is string => Boolean(d)))].join(path.delimiter)
+}
+
+/**
+ * The jobs' environment. The session bus so secret-tool and notify-send work on Linux; the SSH
+ * agent so git can fetch over SSH, except on macOS where launchd hands agents its own live socket
+ * and a copy would go stale at the next reboot. Secrets are never copied here: the jobs read the
+ * keychain or the secrets file (see secrets.ts).
+ */
+export function jobEnv(env: Record<string, string | undefined>, platform: string, jobsPath: string): Record<string, string | undefined> {
+  const keep = ['SENTINELLE_CONFIG', 'SENTINELLE_STATE', 'SENTINELLE_SECRETS_FILE', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR']
+  if (platform !== 'darwin') keep.push('SSH_AUTH_SOCK')
+  return { PATH: jobsPath, ...Object.fromEntries(keep.filter((k) => env[k]).map((k) => [k, env[k]])) }
+}
+
 function jobs(config: Config): Job[] {
   const [hour, minute] = String(config.schedule.daily || '08:37').split(':').map(Number)
-  // PATH so npm, gh and composer resolve; the session bus so secret-tool and notify-send work on Linux;
-  // the SSH agent so git can fetch over SSH. Secrets are never copied here: the jobs read the
-  // keychain or the secrets file (see secrets.js).
-  const keep = ['SENTINELLE_CONFIG', 'SENTINELLE_STATE', 'SENTINELLE_SECRETS_FILE', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK']
-  const env = { PATH: process.env.PATH, ...Object.fromEntries(keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) }
+  const news = config.checks.news.command ? [expand(config.checks.news.command)] : []
+  const env = jobEnv(process.env, process.platform, jobPath([...TOOLS, ...news]))
   return [
     { id: 'daily', args: ['run'], hour, minute },
     { id: 'errors', args: ['run', '--errors'], every: Number(config.schedule.errorsEveryMinutes) || 60 },
